@@ -15,5 +15,6 @@ namespace Animal_Fighter
         public int Y;
         public int Dx;
         public int Dy;
+        public int Damage = 20;   // 쏠 때 공격력 (보석 강화면 40)
     }
 }

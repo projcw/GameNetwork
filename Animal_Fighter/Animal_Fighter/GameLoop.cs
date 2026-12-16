@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using System.Threading.Tasks;
+using static System.Net.Mime.MediaTypeNames;
 
 namespace Animal_Fighter
 {
@@ -52,6 +53,17 @@ namespace Animal_Fighter
         private readonly List<Bullet> _bullets = new List<Bullet>();
         private int _nextBulletId;
         private const int FIRE_TICKS = 15;
+
+        // [아이템 효과]
+        public const int MAX_HP = 100;
+        public const int BASE_DAMAGE = 20;
+        public const int COIN_HEAL = 10;       // 코인 : HP 10 회복
+        public const int POWER_SECONDS = 5;    // 보석 : 5초 동안 공격력 2배
+
+        // [배틀로얄] 랭킹 점수 = 순위 보상 + 킬 x 10 (판 끝날 때만 확정)
+        public static readonly int[] RANK_REWARD = { 100, 60, 30, 10 };
+        public const int KILL_REWARD = 10;
+        private int _lastEndedRound = 0;   // 같은 판 결과 두 번 저장 방지
 
         private readonly Dictionary<int, Queue<InputCommand>> _pending
             = new Dictionary<int, Queue<InputCommand>>();
@@ -126,7 +138,8 @@ namespace Animal_Fighter
 
             if (_inRound)
             {
-                var alive = players.FindAll(s => s.IsAlive);
+                // 이번 판 참가자 중 살아있는 사람 (중간에 들어온 대기자는 빼고)
+                var alive = players.FindAll(s => s.IsAlive && s.InMatch);
 
                 if (alive.Count <= 1)
                 {
@@ -175,6 +188,11 @@ namespace Animal_Fighter
                 s.IsAlive = true;
                 s.Kills = 0;
                 s.NextFireTick = 0;
+                s.PowerUntil = DateTime.MinValue;   // 새 판 → 강화 초기화
+                s.DeathTick = 0;
+                s.RankReward = 0;
+                s.KillReward = 0;
+                s.InMatch = s.IsLoggedIn;           // 지금 들어와 있는 사람만 이번 판 참가
             }
 
             Console.WriteLine($"[판] {_roundNo}판 시작 ({RoundSeconds}초)");
@@ -190,28 +208,66 @@ namespace Animal_Fighter
 
         private void EndRound(List<ClientSession> sessions)
         {
+            if (_lastEndedRound == _roundNo) return;   // 이미 끝낸 판이면 무시 (중복 저장 방지)
+            _lastEndedRound = _roundNo;
+
             _inRound = false;
             _phaseEndsAt = DateTime.Now.AddSeconds(BREAK_SECONDS);
             _items.Clear();
             _bullets.Clear();
 
-            var players = sessions.FindAll(s => s.IsLoggedIn);
+            foreach (var s in sessions) s.PowerUntil = DateTime.MinValue;   // 판 끝나면 강화도 끝
 
+            // 이번 판 참가자만 순위에 넣음 (중간 입장 대기자 제외)
+            var players = sessions.FindAll(s => s.IsLoggedIn && s.InMatch);
+
+            // [배틀로얄 순위] 서버에서만 계산
+            // 1) 생존자 > 탈락자
+            // 2) 생존자끼리 : HP 높은 순 → 킬 많은 순
+            // 3) 탈락자끼리 : 늦게 탈락한 순 (DeathTick 큰 쪽) → 킬 많은 순
+            // 4) 다 같으면 접속번호(PlayerId) 작은 순 → 항상 같은 결과
             players.Sort((a, b) =>
             {
                 if (a.IsAlive != b.IsAlive) return b.IsAlive.CompareTo(a.IsAlive);
-                if (a.Hp != b.Hp) return b.Hp.CompareTo(a.Hp);
+                if (a.IsAlive)
+                {
+                    if (a.Hp != b.Hp) return b.Hp.CompareTo(a.Hp);
+                }
+                else
+                {
+                    if (a.DeathTick != b.DeathTick) return b.DeathTick.CompareTo(a.DeathTick);
+                }
                 if (a.Kills != b.Kills) return b.Kills.CompareTo(a.Kills);
-                if (a.Score != b.Score) return b.Score.CompareTo(a.Score);
 
                 return a.PlayerId.CompareTo(b.PlayerId);
             });
 
+            // 랭킹 점수 확정 = 순위 보상 + 킬 x 10
+            for (int i = 0; i < players.Count; i++)
+            {
+                ClientSession p = players[i];
+
+                if (i < RANK_REWARD.Length)
+                {
+                    p.RankReward = RANK_REWARD[i];
+                }
+                else
+                {
+                    p.RankReward = 0;
+                }
+
+                p.KillReward = p.Kills * KILL_REWARD;
+                p.Score = p.RankReward + p.KillReward;
+            }
+
+            // 결과판 : 순위,닉네임,최종점수,킬,생존(1/0),순위보상,킬보상,접속번호
+            // (앞 3개는 예전 형식과 같음)
             var board = new StringBuilder();
             for (int i = 0; i < players.Count; i++)
             {
+                ClientSession p = players[i];
                 if (board.Length > 0) board.Append('|');
-                board.Append($"{i + 1},{players[i].Nickname},{players[i].Score}");
+                board.Append($"{i + 1},{p.Nickname},{p.Score},{p.Kills},{(p.IsAlive ? 1 : 0)},{p.RankReward},{p.KillReward},{p.PlayerId}");
             }
 
             Console.WriteLine($"[판] {_roundNo}판 끝 — {players.Count}명 · " +
@@ -247,6 +303,10 @@ namespace Animal_Fighter
                     Ranking = i + 1,
                     Coins = s.Coins,
                     Gems = s.Gems,
+                    Kills = s.Kills,
+                    Alive = s.IsAlive,
+                    RankReward = s.RankReward,
+                    KillReward = s.KillReward,
                 });
             }
 
@@ -330,7 +390,8 @@ namespace Animal_Fighter
                 }
                 s.LastSeq = cmd.Seq;
 
-                if (!s.IsAlive)
+                // 탈락했거나, 판 도중에 들어와서 다음 판을 기다리는 사람은 이동/공격 불가
+                if (!s.IsAlive || (_inRound && !s.InMatch))
                 {
                     s.AckSeq = cmd.Seq;
                     continue;
@@ -344,7 +405,7 @@ namespace Animal_Fighter
 
                 if (cmd.IsFire)
                 {
-                    if (_inRound && s.IsAlive)
+                    if (_inRound && s.IsAlive && s.InMatch)
                         FireBullet(s, cmd);
 
                     continue;
@@ -374,6 +435,13 @@ namespace Animal_Fighter
 
             s.NextFireTick = _tick + FIRE_TICKS;
 
+            int damage = BASE_DAMAGE;
+
+            if (s.IsPowered)
+            {
+                damage = BASE_DAMAGE * 2;
+            }
+
             _bullets.Add(new Bullet
             {
                 Id = ++_nextBulletId,
@@ -381,10 +449,18 @@ namespace Animal_Fighter
                 X = s.X,
                 Y = s.Y,
                 Dx = cmd.Dx,
-                Dy = cmd.Dy
+                Dy = cmd.Dy,
+                Damage = damage,
             });
 
-            Console.WriteLine($"[공격] {s.Nickname} 총알 발사");
+            if (s.IsPowered)
+            {
+                Console.WriteLine($"[공격] {s.Nickname} 총알 발사 (강화 x2)");
+            }
+            else
+            {
+                Console.WriteLine($"[공격] {s.Nickname} 총알 발사");
+            }
         }
 
         private void StepBullets(List<ClientSession> sessions)
@@ -408,24 +484,38 @@ namespace Animal_Fighter
                 foreach (var s in sessions)
                 {
                     if (s.PlayerId == b.OwnerId) continue;
-                    if (!s.IsAlive || s.UdpEndPoint == null) continue;
+                    if (!s.IsAlive || !s.InMatch || s.UdpEndPoint == null) continue;
 
                     if (s.X == b.X && s.Y == b.Y)
                     {
-                        s.Hp = Math.Max(0, s.Hp - 20);
+                        s.Hp = Math.Max(0, s.Hp - b.Damage);
 
-                        if (s.Hp == 0)
+                        if (s.Hp == 0 && s.IsAlive)   // 살아있다가 처음 0이 됐을 때만 (킬 중복 방지)
                         {
                             s.IsAlive = false;
+                            s.DeathTick = _tick;
+                            s.PowerUntil = DateTime.MinValue;   // 죽으면 강화 초기화
 
                             var owner = AnimalFighterServer.Instance.FindSession(b.OwnerId);
-                            if (owner != null)
+                            if (owner != null && owner.InMatch)
                                 owner.Kills++;
 
-                            Console.WriteLine($"[사망] {s.Nickname}");
+                            Console.WriteLine($"[사망] {s.Nickname}" + (owner != null ? $" ← {owner.Nickname} ({owner.Kills}킬)" : ""));
+
+                            _events.Add(new RoundEvent
+                            {
+                                T = Math.Round((DateTime.Now - _roundStartedAt).TotalSeconds, 1),
+                                Type = "kill",
+                                Who = owner != null ? owner.Nickname : "",
+                                Target = s.Nickname,
+                                X = s.X,
+                                Y = s.Y,
+                            });
+
+                            _ = BroadcastScoreAsync(sessions);
                         }
 
-                        Console.WriteLine($"[피격] {s.Nickname} HP: {s.Hp}");
+                        Console.WriteLine($"[피격] {s.Nickname} -{b.Damage} HP: {s.Hp}");
 
                         _bullets.RemoveAt(i);
                         break;
@@ -438,7 +528,7 @@ namespace Animal_Fighter
         {
             foreach (var s in sessions)
             {
-                if (!s.IsAlive)
+                if (!s.IsAlive || (_inRound && !s.InMatch))
                 {
                     _pending.Remove(s.PlayerId);
                     continue;
@@ -495,7 +585,7 @@ namespace Animal_Fighter
 
             foreach (var s in sessions)
             {
-                if (s.UdpEndPoint == null || !s.IsAlive) continue;
+                if (s.UdpEndPoint == null || !s.IsAlive || !s.InMatch) continue;
 
                 foreach (var item in _items.Values)
                 {
@@ -511,9 +601,38 @@ namespace Animal_Fighter
             {
                 if (!_items.Remove(what.Id)) continue;
 
-                who.Score += what.Points;
+                // [배틀로얄] 아이템 점수(+1/+5) 없음. 획득 횟수만 기록 (DB 통계용)
                 if (what.Type == 1) who.Gems++;
                 else who.Coins++;
+
+                // [아이템 효과] 서버에서 직접 적용
+                int heal = 0;
+                int powerSec = 0;
+                if (what.Type == 1)
+                {
+                    // 보석 : 공격력 2배. 또 먹으면 중첩 없이 시간만 다시 5초
+                    who.PowerUntil = DateTime.Now.AddSeconds(POWER_SECONDS);
+                    powerSec = POWER_SECONDS;
+                    Console.WriteLine($"[아이템] {who.Nickname} 보석 → 공격력 x2 ({POWER_SECONDS}초)");
+                }
+                else
+                {
+                    // 코인 : HP 20 회복, 100 넘지 않게
+                    heal = COIN_HEAL;
+
+                    if (who.Hp + heal > MAX_HP)
+                    {
+                        heal = MAX_HP - who.Hp;
+                    }
+
+                    if (heal < 0)
+                    {
+                        heal = 0;
+                    }
+
+                    who.Hp += heal;
+                    Console.WriteLine($"[아이템] {who.Nickname} 코인 → HP +{heal} ({who.Hp})");
+                }
 
                 double t = Math.Round((DateTime.Now - _roundStartedAt).TotalSeconds, 1);
                 _events.Add(new RoundEvent
@@ -522,19 +641,10 @@ namespace Animal_Fighter
                     Type = "pickup",
                     Who = who.Nickname,
                     Item = what.Type == 1 ? "gem" : "coin",
-                    Points = what.Points,
                     X = what.X,
                     Y = what.Y,
                 });
 
-                ClientSession? top = null;
-                foreach (var s in sessions)
-                    if (top == null || s.Score > top.Score) top = s;
-                if (top != null && top.Score > 0 && top.Nickname != _leader)
-                {
-                    _leader = top.Nickname;
-                    _events.Add(new RoundEvent { T = t, Type = "lead", Who = top.Nickname, Score = top.Score });
-                }
 
                 AnimalFighterServer.Instance.Broadcast(new TakenPacket
                 {
@@ -542,12 +652,12 @@ namespace Animal_Fighter
                     PlayerId = who.PlayerId,
                     Nickname = who.Nickname,
                     ItemType = what.Type,
-                    Points = what.Points,
+                    Points = 0,          // 아이템 점수 없음
+                    Heal = heal,
+                    PowerSec = powerSec,
                 });
             }
 
-            if (taken.Count > 0)
-                await BroadcastScoreAsync(sessions);
         }
 
         private Task BroadcastScoreAsync(List<ClientSession> sessions)
@@ -557,7 +667,7 @@ namespace Animal_Fighter
             foreach (var s in sessions)
             {
                 if (sb.Length > 0) sb.Append('|');
-                sb.Append($"{s.PlayerId},{s.Nickname},{s.Score}");
+                sb.Append($"{s.PlayerId},{s.Nickname},{s.Kills}");   // [배틀로얄] 점수 대신 킬 수
             }
 
             AnimalFighterServer.Instance.Broadcast(new ScorePacket { Board = sb.ToString() });
@@ -574,7 +684,27 @@ namespace Animal_Fighter
             foreach (var s in sessions)
             {
                 if (s.UdpEndPoint == null) continue;
-                body.Append($"|{s.PlayerId},{s.Nickname},{s.X},{s.Y},{s.Hp}");
+                // 6번째 값 : 공격력 강화 남은 시간 (0.1초 단위, 없으면 0)
+                int powerLeft = 0;
+                if (s.IsPowered)
+                    powerLeft = (int)Math.Ceiling((s.PowerUntil - DateTime.Now).TotalMilliseconds / 100.0);
+                // 7번째 : 상태 (1 생존 · 0 탈락 · 2 다음 판 대기), 8번째 : 킬 수
+                int status;
+
+                if (_inRound && !s.InMatch)
+                {
+                    status = 2;
+                }
+                else if (s.IsAlive)
+                {
+                    status = 1;
+                }
+                else
+                {
+                    status = 0;
+                }
+
+                body.Append($"|{s.PlayerId},{s.Nickname},{s.X},{s.Y},{s.Hp},{powerLeft},{status},{s.Kills}");
                 any = true;
             }
 

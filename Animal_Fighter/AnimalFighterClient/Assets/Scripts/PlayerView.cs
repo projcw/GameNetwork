@@ -21,6 +21,9 @@ namespace BattleArena
         private SpriteRenderer _arrow;
         private SpriteRenderer _hpBack;
         private SpriteRenderer _hpFill;
+        private SpriteRenderer _aura;    // [아이템] 공격력 강화 중 빛
+        private int _power;
+        private bool _waiting;           // [배틀로얄] 판 도중 들어와서 다음 판 대기
         private TextMesh _name;
         private TextMesh _nameShadow;
 
@@ -60,6 +63,10 @@ namespace BattleArena
                 _ring = MakeSprite("MeRing", SpriteFactory.Load("me_ring", 100), new Vector3(0, -0.4f, 0), order - 2);
                 _arrow = MakeSprite("MeArrow", SpriteFactory.Load("me_arrow", 80), new Vector3(0, 1.45f, 0), 31);
             }
+
+            _aura = MakeSprite("PowerAura", SpriteFactory.Load("fx_soft", 70), new Vector3(0, 0.2f, 0), order - 1);
+            _aura.color = new Color(1f, 0.45f, 0.15f, 0.8f);
+            _aura.enabled = false;
 
             _body = MakeSprite("Body", null, new Vector3(0, 0.24f, 0), order);
 
@@ -133,6 +140,11 @@ namespace BattleArena
         // 서버가 보내준 HP로만 피격/사망 표현
         public void SetHp(int hp)
         {
+            if (hp > _hp && _hp > 0 && hp > 0)
+            {
+                // 코인 회복 (서버 HP가 올라갔을 때만)
+                Fx.Spawn("fx_pickup", transform.position + new Vector3(0, 0.3f, 0), 0.9f, 0.35f, 40, new Color(0.4f, 1f, 0.5f), Vector3.zero);
+            }
             if (hp < _hp && hp > 0)
             {
                 _hitTimer = 0.25f;
@@ -157,6 +169,21 @@ namespace BattleArena
             _hpBack.enabled = !_isDead;
             _hpFill.enabled = !_isDead;
             if (_arrow != null) _arrow.enabled = !_isDead;
+        }
+
+        public void SetStatus(int status)
+        {
+            _waiting = status == 2;
+            if (status == 0 && !_isDead) SetHp(0);   // 서버가 탈락이라고 하면 탈락 모습
+            bool showHp = !_isDead && !_waiting;
+            _hpBack.enabled = showHp;
+            _hpFill.enabled = showHp;
+        }
+
+        public void SetPower(int tenths)
+        {
+            _power = tenths;
+            _aura.enabled = tenths > 0 && !_isDead;
         }
 
         public void PlayAttack()
@@ -197,6 +224,13 @@ namespace BattleArena
             _body.flipX = _faceLeft && !_isDead;
             _body.color = _hitTimer > 0 ? new Color(1f, 0.75f, 0.75f) : Color.white;
             _body.color = _isDead ? new Color(1f, 1f, 1f, 0.85f) : _body.color;
+            if (_waiting) _body.color = new Color(1f, 1f, 1f, 0.4f);   // 대기자는 반투명
+
+            if (_aura.enabled)
+            {
+                float k = 1.6f + Mathf.Sin(Time.time * 10f) * 0.15f;
+                _aura.transform.localScale = new Vector3(k, k, 1);
+            }
 
             if (_arrow != null)
                 _arrow.transform.localPosition = new Vector3(0, 1.5f + Mathf.Sin(Time.time * 5f) * 0.06f, 0);

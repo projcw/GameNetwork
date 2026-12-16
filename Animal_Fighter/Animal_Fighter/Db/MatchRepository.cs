@@ -13,6 +13,12 @@ namespace  Animal_Fighter
         public int    Ranking  { get; set; }
         public int    Coins    { get; set; }
         public int    Gems     { get; set; }
+
+        // [배틀로얄] MySQL 테이블에는 컬럼이 없어서 저장 안 하고 MongoDB 로그에만 남김
+        public int    Kills      { get; set; }
+        public bool   Alive      { get; set; }
+        public int    RankReward { get; set; }
+        public int    KillReward { get; set; }
     }
 
     public class MatchRecord
@@ -28,13 +34,14 @@ namespace  Animal_Fighter
     public class RoundEvent
     {
         public double  T      { get; set; }          // 판 시작부터 몇 초
-        public string  Type   { get; set; } = "";    // "pickup" · "lead"
+        public string  Type   { get; set; } = "";    // "pickup" · "kill" (예전 "lead")
         public string  Who    { get; set; } = "";
         public string? Item   { get; set; }          // pickup : "coin" · "gem"
         public int?    Points { get; set; }          // pickup
         public int?    X      { get; set; }          // pickup
         public int?    Y      { get; set; }          // pickup
         public int?    Score  { get; set; }          // lead : 그때 점수
+        public string? Target { get; set; }          // kill : 쓰러진 사람
     }
 
     public static class MatchRepository

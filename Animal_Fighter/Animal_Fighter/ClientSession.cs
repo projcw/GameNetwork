@@ -1,6 +1,4 @@
-﻿using Animal_Fighter;
-using DnsClient;
-using Newtonsoft.Json;
+﻿using Newtonsoft.Json;
 using System;
 using System.Net.Sockets;
 using System.Threading.Tasks;
@@ -29,7 +27,19 @@ namespace Animal_Fighter
         public bool IsAlive { get; set; } = true;
         public int Kills { get; set; } = 0;
 
+        // [배틀로얄] 이번 판 참가자인지 (판 도중에 들어온 사람은 다음 판까지 대기)
+        public bool InMatch { get; set; } = false;
+        // [배틀로얄] 탈락한 틱 (늦게 탈락할수록 큼, 순위 계산용)
+        public long DeathTick { get; set; } = 0;
+        // [배틀로얄] 판 끝날 때 확정되는 보상 (Score = RankReward + KillReward)
+        public int RankReward { get; set; }
+        public int KillReward { get; set; }
+
         public long NextFireTick { get; set; }
+
+        // [아이템 효과] 보석 먹으면 이 시각까지 공격력 2배 (서버 시간 기준)
+        public DateTime PowerUntil { get; set; } = DateTime.MinValue;
+        public bool IsPowered => IsAlive && DateTime.Now < PowerUntil;
 
 
 
@@ -185,7 +195,13 @@ namespace Animal_Fighter
             try
             {
                 int? rank = await RankingCache.RankOfAsync(nickname);
-                return rank == null ? "" : $" · 전체 {rank}위";
+
+                if (rank == null)
+                {
+                    return "";
+                }
+
+                return $" · 전체 {rank}위";
             }
             catch (Exception)
             {
@@ -203,7 +219,12 @@ namespace Animal_Fighter
                 if (recent.Count == 0) return "";
 
                 LogPlayer? me = recent[0].Players.Find(p => p.Nickname == nickname);
-                return me == null ? "" : $" · 지난 판 {me.Ranking}위 ({me.Score}점 · 보석 {me.Gems}개)";
+                if (me == null)
+                {
+                    return "";
+                }
+
+                return $" · 지난 판 {me.Ranking}위 ({me.Score}점 · 보석 {me.Gems}개)";
             }
             catch (Exception)
             {

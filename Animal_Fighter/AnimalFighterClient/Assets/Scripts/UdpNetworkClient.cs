@@ -16,6 +16,9 @@ namespace BattleArena
         public int    X;
         public int    Y;
         public int Hp;
+        public int PowerTenths;   // [아이템] 공격력 2배 남은 시간 (0.1초 단위)
+        public int Status = 1;    // [배틀로얄] 1 생존 · 0 탈락 · 2 다음 판 대기
+        public int Kills;         // [배틀로얄] 이번 판 킬 수
     }
 
     public class RemoteItem
@@ -177,6 +180,14 @@ namespace BattleArena
                 int hp = 100;
                 if (f.Length >= 5 && int.TryParse(f[4], out int value)) hp = value;
 
+                int power = 0;
+                if (f.Length >= 6) int.TryParse(f[5], out power);
+
+                int status = hp > 0 ? 1 : 0;   // 예전 서버면 HP로 판단
+                if (f.Length >= 7) int.TryParse(f[6], out status);
+                int kills = 0;
+                if (f.Length >= 8) int.TryParse(f[7], out kills);
+
                 players.Add(new RemotePlayer
                 {
                     PlayerId = id,
@@ -184,6 +195,9 @@ namespace BattleArena
                     X = x,
                     Y = y,
                     Hp = hp,
+                    PowerTenths = power,
+                    Status = status,
+                    Kills = kills,
                 });
             }
 

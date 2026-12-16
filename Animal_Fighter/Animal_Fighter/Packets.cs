@@ -70,6 +70,9 @@ namespace Animal_Fighter
 
         public int ItemType { get; set; }   // 0 코인, 1 보석
         public int Points { get; set; }   // 1 또는 5
+
+        public int Heal { get; set; }      // 코인 : 실제로 회복된 HP (최대 20)
+        public int PowerSec { get; set; }  // 보석 : 공격력 2배 지속 시간(초)
     }
 
     public class ScorePacket

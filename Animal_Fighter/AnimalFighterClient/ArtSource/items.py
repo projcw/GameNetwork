@@ -184,7 +184,7 @@ def logo():
         d.ellipse([1110+ox-r, 90+oy-r, 1110+ox+r, 90+oy+r], fill=(255, 120, 140, 255))
     return img
 
-def title_bg(chars_dir):
+def title_bg(chars_dir, with_chars=False):
     W, H = 1920, 1080
     bg = Image.open(f"{OUT}/map02_forest.png").convert("RGBA")
     bg = bg.resize((int(bg.width*1.2), int(bg.height*1.2)))
@@ -197,7 +197,12 @@ def title_bg(chars_dir):
         a = i/12*2*math.pi
         rd.polygon([(W//2, 380), (W//2+2400*math.cos(a), 380+2400*math.sin(a)), (W//2+2400*math.cos(a+0.18), 380+2400*math.sin(a+0.18))], fill=(255, 240, 200, 30))
     bg.alpha_composite(rays.filter(ImageFilter.GaussianBlur(6)))
-    # characters lineup bottom
+    # characters lineup bottom (로그인 화면에서는 UI 로 따로 그려서 기본은 안 넣음)
+    if not with_chars:
+        v = Image.new("L", (W, H), 0); ImageDraw.Draw(v).ellipse([-300, -300, W+300, H+300], fill=255)
+        vig = Image.new("RGBA", (W, H), (0, 0, 0, 160)); vig.putalpha(ImageChops.invert(v.filter(ImageFilter.GaussianBlur(120))).point(lambda x: x*150//255))
+        bg.alpha_composite(vig)
+        return bg.convert("RGB")
     names = ["rabbit", "fox", "bear", "cat"]
     xs = [360, 760, 1160, 1560]
     for n, x in zip(names, xs):

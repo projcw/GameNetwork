@@ -27,11 +27,13 @@ namespace  Animal_Fighter
             {
                 DbId = e.PlayerId, Nickname = e.Nickname, Score = e.Score,
                 Ranking = e.Ranking, Coins = e.Coins, Gems = e.Gems,
+                Kills = e.Kills, Alive = e.Alive, RankReward = e.RankReward, KillReward = e.KillReward,
             }).ToList(),
             Events    = m.Events.Select(e => new LogEvent
             {
                 T = e.T, Type = e.Type, Who = e.Who,
                 Item = e.Item, Points = e.Points, X = e.X, Y = e.Y, Score = e.Score,
+                Target = e.Target,
             }).ToList(),
         };
     }
@@ -45,6 +47,11 @@ namespace  Animal_Fighter
         [BsonElement("ranking")]  public int    Ranking  { get; set; }
         [BsonElement("coins")]    public int    Coins    { get; set; }
         [BsonElement("gems")]     public int    Gems     { get; set; }
+        // [배틀로얄] 추가 (예전 로그에는 없음 → 읽을 때 0/false)
+        [BsonElement("kills")]       public int  Kills      { get; set; }
+        [BsonElement("alive")]       public bool Alive      { get; set; }
+        [BsonElement("rank_reward")] public int  RankReward { get; set; }
+        [BsonElement("kill_reward")] public int  KillReward { get; set; }
     }
 
     [BsonIgnoreExtraElements]
@@ -58,5 +65,6 @@ namespace  Animal_Fighter
         [BsonElement("x"),      BsonIgnoreIfNull] public int?    X      { get; set; }
         [BsonElement("y"),      BsonIgnoreIfNull] public int?    Y      { get; set; }
         [BsonElement("score"),  BsonIgnoreIfNull] public int?    Score  { get; set; }
+        [BsonElement("target"), BsonIgnoreIfNull] public string? Target { get; set; }
     }
 }

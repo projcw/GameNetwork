@@ -212,13 +212,14 @@ namespace Animal_Fighter
                 {
                     string what = e.Type switch
                     {
-                        "pickup" => $"{e.Who} 이(가) {(e.Item == "gem" ? "보석" : "코인")} 획득 +{e.Points} ({e.X},{e.Y})",
+                        "pickup" => $"{e.Who} 이(가) {(e.Item == "gem" ? "보석" : "코인")} 획득 ({e.X},{e.Y})",
                         "lead" => $"★ {e.Who} 선두! ({e.Score}점)",
+                        "kill" => $"⚔ {e.Who} → {e.Target} 처치",
                         _ => $"{e.Type} {e.Who}",
                     };
                     Console.WriteLine($"  {e.T,5:0.0}s  {what}");
                 }
-                Console.WriteLine("  결과 : " + string.Join(" · ", log.Players.ConvertAll(p => $"{p.Ranking}위 {p.Nickname} {p.Score}점")));
+                Console.WriteLine("  결과 : " + string.Join(" · ", log.Players.ConvertAll(p => $"{p.Ranking}위 {p.Nickname} {p.Score}점 ({p.Kills}킬)")));
             }
             catch (NotImplementedException ex) { Console.WriteLine($"  {ex.Message} 가 비어 있습니다."); }
             catch (Exception ex) { Console.WriteLine($"  읽지 못했습니다 : {ex.GetType().Name}"); }
