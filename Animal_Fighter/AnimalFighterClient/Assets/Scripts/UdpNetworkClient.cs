@@ -15,6 +15,7 @@ namespace BattleArena
         public string Nickname;
         public int    X;
         public int    Y;
+        public int Hp;
     }
 
     public class RemoteItem
@@ -39,6 +40,7 @@ namespace BattleArena
 
         private readonly ConcurrentQueue<string> _stateQueue = new ConcurrentQueue<string>();
         private readonly ConcurrentQueue<string> _itemQueue  = new ConcurrentQueue<string>();
+        private readonly ConcurrentQueue<string> _bulletQueue = new ConcurrentQueue<string>();
 
         public bool IsRunning => _isRunning;
 
@@ -134,6 +136,7 @@ namespace BattleArena
 
                     if (msg.StartsWith("STATE"))      _stateQueue.Enqueue(msg);
                     else if (msg.StartsWith("ITEMS")) _itemQueue.Enqueue(msg);
+                    else if (msg.StartsWith("BULLETS")) _bulletQueue.Enqueue(msg);
                 }
                 catch (SocketException se)
                     when (se.SocketErrorCode == SocketError.ConnectionReset)
@@ -171,12 +174,43 @@ namespace BattleArena
                 if (!int.TryParse(f[2], out int x))  continue;
                 if (!int.TryParse(f[3], out int y))  continue;
 
+                int hp = 100;
+                if (f.Length >= 5) int.TryParse(f[4], out hp);
+
                 players.Add(new RemotePlayer
                 {
                     PlayerId = id,
                     Nickname = f[1],
                     X = x,
                     Y = y,
+                });
+            }
+
+            return true;
+        }
+
+        public bool TryGetLatestBullets(out List<RemoteItem> bullets)
+        {
+            bullets = new List<RemoteItem>();
+
+            string latest = null;
+            while (_bulletQueue.TryDequeue(out string msg))
+                latest = msg;
+
+            if (latest == null) return false;
+
+            foreach (string[] f in Rows(latest))
+            {
+                if (f.Length < 3) continue;
+                if (!int.TryParse(f[0], out int id)) continue;
+                if (!int.TryParse(f[1], out int x)) continue;
+                if (!int.TryParse(f[2], out int y)) continue;
+
+                bullets.Add(new RemoteItem
+                {
+                    ItemId = id,
+                    X = x,
+                    Y = y
                 });
             }
 

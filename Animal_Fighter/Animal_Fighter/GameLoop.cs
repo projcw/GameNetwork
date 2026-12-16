@@ -542,7 +542,7 @@ namespace Animal_Fighter
             foreach (var s in sessions)
             {
                 if (s.UdpEndPoint == null) continue;
-                body.Append($"|{s.PlayerId},{s.Nickname},{s.X},{s.Y}");
+                body.Append($"|{s.PlayerId},{s.Nickname},{s.X},{s.Y},{s.Hp}");
                 any = true;
             }
 
@@ -555,6 +555,13 @@ namespace Animal_Fighter
             string bodyMsg = body.ToString();
             string itemsMsg = items.ToString();
 
+            var bullets = new StringBuilder("BULLETS");
+
+            foreach (var b in _bullets)
+                bullets.Append($"|{b.Id},{b.X},{b.Y}");
+
+            string bulletsMsg = bullets.ToString();
+
             foreach (var s in sessions)
             {
                 if (s.UdpEndPoint == null) continue;
@@ -563,6 +570,7 @@ namespace Animal_Fighter
 
                 await _udp.SendToAsync(s.UdpEndPoint, stateMsg);
                 await _udp.SendToAsync(s.UdpEndPoint, itemsMsg);
+                await _udp.SendToAsync(s.UdpEndPoint, bulletsMsg);
             }
         }
     }

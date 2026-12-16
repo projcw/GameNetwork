@@ -17,6 +17,7 @@ namespace BattleArena
 
         private GameObject _playerObject;
         private Dictionary<int, GameObject> _itemObjects = new Dictionary<int, GameObject>();
+        private Dictionary<int, GameObject> _bulletObjects = new Dictionary<int, GameObject>();
         private Transform _boardRoot;
 
         private Text _scoreText;
@@ -305,6 +306,7 @@ namespace BattleArena
 
             ProcessRemotePositions();
             ProcessServerItems();
+            ProcessServerBullets();
             InterpolateRemotes();
 
             if (Input.GetKeyDown(KeyCode.Escape))
@@ -469,6 +471,8 @@ namespace BattleArena
                 if (p.PlayerId == _myPlayerId)
                 {
                     ReconcileLocal(p.X, p.Y, ackSeq);
+                    _playerObject.SetActive(p.Hp > 0);
+                    _statusText.text = $"HP : {p.Hp}/100";
                     continue;
                 }
 
@@ -482,6 +486,9 @@ namespace BattleArena
                     CreateRemotePlayer(p, worldPos);
                     AddChat($"{p.Nickname}님이 보이기 시작했습니다.");
                 }
+
+                _remoteObjects[p.PlayerId].SetActive(p.Hp > 0);
+                _remoteLabels[p.PlayerId].GetComponent<TextMesh>().text = $"{p.Nickname} HP:{p.Hp}";
 
                 if (_remoteLabels.TryGetValue(p.PlayerId, out GameObject label) && label != null)
                     label.transform.position = _remoteObjects[p.PlayerId].transform.position
@@ -650,6 +657,45 @@ namespace BattleArena
             DrawLocalPlayer();
         }
 
+        private void ProcessServerBullets()
+        {
+            if (_udp == null || !_udp.IsRunning) return;
+
+            if (!_udp.TryGetLatestBullets(out List<RemoteItem> bullets))
+                return;
+
+            HashSet<int> alive = new HashSet<int>();
+
+            foreach (var b in bullets)
+            {
+                alive.Add(b.ItemId);
+
+                Vector3 pos = PlayerState.GridToWorld(b.X, b.Y);
+
+                if (!_bulletObjects.ContainsKey(b.ItemId))
+                {
+                    _bulletObjects[b.ItemId] =
+                        SpriteFactory.CreateSpriteObject(
+                            $"Bullet_{b.ItemId}",
+                            SpriteFactory.Circle,
+                            Color.red, pos, 0.25f, 15, null);
+                }
+
+                _bulletObjects[b.ItemId].transform.position = pos;
+            }
+
+            var gone = new List<int>();
+
+            foreach (var kv in _bulletObjects)
+                if (!alive.Contains(kv.Key))
+                    gone.Add(kv.Key);
+
+            foreach (int id in gone)
+            {
+                Destroy(_bulletObjects[id]);
+                _bulletObjects.Remove(id);
+            }
+        }
 
         private void ProcessServerItems()
         {
