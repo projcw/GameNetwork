@@ -113,6 +113,7 @@ namespace Animal_Fighter
                 {
                     if (_tick % SPAWN_TICKS == 0) SpawnItem();
                     await CheckPickupsAsync(sessions);
+                    StepBullets(sessions);
                 }
 
                 await BroadcastAsync(sessions);
@@ -346,6 +347,42 @@ namespace Animal_Fighter
             });
 
             Console.WriteLine($"[공격] {s.Nickname} 총알 발사");
+        }
+
+        private void StepBullets(List<ClientSession> sessions)
+        {
+            if (_tick % 3 != 0) return;
+
+            for (int i = _bullets.Count - 1; i >= 0; i--)
+            {
+                var b = _bullets[i];
+
+                b.X += b.Dx;
+                b.Y += b.Dy;
+
+                if (b.X < 0 || b.X >= MAP_W ||
+                    b.Y < 0 || b.Y >= MAP_H)
+                {
+                    _bullets.RemoveAt(i);
+                    continue;
+                }
+
+                foreach (var s in sessions)
+                {
+                    if (s.PlayerId == b.OwnerId) continue;
+                    if (!s.IsAlive || s.UdpEndPoint == null) continue;
+
+                    if (s.X == b.X && s.Y == b.Y)
+                    {
+                        s.Hp = Math.Max(0, s.Hp - 20);
+
+                        Console.WriteLine($"[피격] {s.Nickname} HP: {s.Hp}");
+
+                        _bullets.RemoveAt(i);
+                        break;
+                    }
+                }
+            }
         }
 
         private void StepPlayers(List<ClientSession> sessions)
