@@ -28,7 +28,7 @@ namespace Animal_Fighter
 
         private const int MAX_ITEMS = 8;
 
-        private const int PICK_RANGE = 1;
+        private const int PICK_RANGE = 0;
 
         private const int GEM_PERCENT = 20;
 
