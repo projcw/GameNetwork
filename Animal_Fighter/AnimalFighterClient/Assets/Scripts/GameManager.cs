@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
@@ -17,8 +17,11 @@ namespace BattleArena
 
 
         private GameObject _playerObject;
+        private PlayerView _myView;
         private Dictionary<int, GameObject> _itemObjects = new Dictionary<int, GameObject>();
+        private Dictionary<int, int> _itemTypes = new Dictionary<int, int>();
         private Dictionary<int, GameObject> _bulletObjects = new Dictionary<int, GameObject>();
+        private Dictionary<int, Vector3> _bulletTargets = new Dictionary<int, Vector3>();
         private Transform _boardRoot;
 
         private Text _scoreText;
@@ -57,11 +60,7 @@ namespace BattleArena
 
         private int _lastAck;
 
-        private Dictionary<int, GameObject> _remoteObjects = new Dictionary<int, GameObject>();
-
-        private Dictionary<int, Vector3> _remoteTargets = new Dictionary<int, Vector3>();
-
-        private Dictionary<int, GameObject> _remoteLabels = new Dictionary<int, GameObject>();
+        private Dictionary<int, PlayerView> _remoteObjects = new Dictionary<int, PlayerView>();
 
 
         private GameObject _loginPanel;
@@ -70,6 +69,36 @@ namespace BattleArena
         private Text _loginMessage;
         private bool _connecting;
         private float _loginDeadline;
+
+        // ── 기말 디자인 추가 필드 ──
+        private SpriteRenderer _mapRenderer;
+        private int _mapIndex = -1;
+        private Text _mapText;
+        private Text _roundText;
+        private Image _hpFill;
+        private Text _hpText;
+        private Image _hpPortrait;
+        private Text _hpName;
+        private Text _boardText;
+        private Text _toastText;
+        private float _toastTimer;
+        private int _myHp = 100;
+
+        private GameObject _waitPanel;
+        private Text _waitCount;
+        private Image[] _waitIcons = new Image[4];
+        private Text[] _waitNames = new Text[4];
+        private Image[] _waitRows = new Image[4];
+
+        private Image[] _resRows = new Image[4];
+        private Image[] _resIcons = new Image[4];
+        private Text[] _resTexts = new Text[4];
+        private Text[] _resScores = new Text[4];
+
+        // STATE 로 받은 접속자 (id → 닉네임). 대기실/결과화면 그림에 사용
+        private Dictionary<int, string> _names = new Dictionary<int, string>();
+        private bool _seenMeInState;
+        private float _helloTimer;
 
         private void Start()
         {
@@ -94,25 +123,41 @@ namespace BattleArena
             canvas.sortingOrder = 100;
             _loginPanel = canvas.gameObject;
             Vector2 center = new Vector2(0.5f, 0.5f);
-            Transform root = UIBuilder.CreatePanel(canvas.transform, "LoginBackground",
+
+            // 배경 (숲 + 캐릭터 4마리 그림). 화면 비율 달라도 꽉 차게 envelope
+            Image bg = UIBuilder.CreatePanel(canvas.transform, "LoginBackground",
                 new Color(0.06f, 0.13f, 0.10f), Vector2.zero, Vector2.one,
-                center, Vector2.zero, Vector2.zero).transform;
+                center, Vector2.zero, Vector2.zero);
+            Transform root = bg.transform;
+            Image art = UIBuilder.CreateImage(root, "TitleArt", SpriteFactory.Load("title_bg"), Color.white,
+                center, center, center, Vector2.zero, new Vector2(1920, 1080));
+            AspectRatioFitter fit = art.gameObject.AddComponent<AspectRatioFitter>();
+            fit.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
+            fit.aspectRatio = 1920f / 1080f;
 
-            UIBuilder.CreateText(root, "Title", "ANIMAL FIGHTER", 58,
-                new Color(1f, 0.84f, 0.48f), center, center, center,
-                new Vector2(0, 190), new Vector2(800, 80), TextAnchor.MiddleCenter, FontStyle.Bold);
-            UIBuilder.CreateText(root, "Subtitle", "멀티플레이 생존 배틀", 24, Color.white,
-                center, center, center, new Vector2(0, 125), new Vector2(500, 40), TextAnchor.MiddleCenter);
+            UIBuilder.CreateImage(root, "Logo", SpriteFactory.Load("logo"), Color.white,
+                new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1),
+                new Vector2(0, -40), new Vector2(900, 255));
 
-            Image input = UIBuilder.CreatePanel(root, "NicknameInput", Color.white,
-                center, center, center, new Vector2(0, 35), new Vector2(360, 54));
-            Text value = UIBuilder.CreateText(input.transform, "Value", "", 24, Color.black,
-                Vector2.zero, Vector2.one, center, Vector2.zero, new Vector2(-24, -8), TextAnchor.MiddleLeft);
+            // 로그인 박스
+            Image box = UIBuilder.CreateImage(root, "LoginBox", SpriteFactory.LoadUI("ui_panel"), new Color(1, 1, 1, 0.95f),
+                center, center, center, new Vector2(0, 110), new Vector2(560, 330), true);
+            box.raycastTarget = true;
+
+            Text sub = UIBuilder.CreateText(box.transform, "Subtitle", "귀여운 동물들의 60초 배틀로얄", 26, new Color(1f, 0.9f, 0.6f),
+                new Vector2(0.5f, 1), new Vector2(0.5f, 1), center, new Vector2(0, -42), new Vector2(500, 40), TextAnchor.MiddleCenter, FontStyle.Bold);
+            UIBuilder.AddOutline(sub, new Color(0, 0, 0, 0.6f));
+
+            Image input = UIBuilder.CreateImage(box.transform, "NicknameInput", SpriteFactory.LoadUI("ui_round"), Color.white,
+                new Vector2(0.5f, 1), new Vector2(0.5f, 1), center, new Vector2(0, -110), new Vector2(440, 64), true);
+            input.raycastTarget = true;
+            Text value = UIBuilder.CreateText(input.transform, "Value", "", 28, new Color(0.15f, 0.12f, 0.15f),
+                Vector2.zero, Vector2.one, center, Vector2.zero, new Vector2(-36, -8), TextAnchor.MiddleLeft);
             value.horizontalOverflow = HorizontalWrapMode.Wrap;
             value.raycastTarget = false;
-            Text placeholder = UIBuilder.CreateText(input.transform, "Placeholder", "닉네임을 입력하세요", 22,
-                Color.gray, Vector2.zero, Vector2.one, center, Vector2.zero,
-                new Vector2(-24, -8), TextAnchor.MiddleLeft);
+            Text placeholder = UIBuilder.CreateText(input.transform, "Placeholder", "닉네임을 입력하세요", 26,
+                new Color(0.5f, 0.5f, 0.55f), Vector2.zero, Vector2.one, center, Vector2.zero,
+                new Vector2(-36, -8), TextAnchor.MiddleLeft);
             placeholder.raycastTarget = false;
             _nicknameInput = input.gameObject.AddComponent<InputField>();
             _nicknameInput.targetGraphic = input;
@@ -121,27 +166,32 @@ namespace BattleArena
             _nicknameInput.characterLimit = 20;
             _nicknameInput.lineType = InputField.LineType.SingleLine;
 
-            _loginButton = CreateLoginButton(root, "StartButton", "게임 시작", -40, BeginLogin);
-            CreateLoginButton(root, "ExitButton", "게임 종료", -110, QuitGame);
-            _loginMessage = UIBuilder.CreateText(root, "LoginMessage", "", 20,
-                new Color(1f, 0.55f, 0.45f), center, center, center,
-                new Vector2(0, -180), new Vector2(700, 40), TextAnchor.MiddleCenter);
-        }
+            _loginButton = UIBuilder.CreateButton(box.transform, "StartButton", "게임 시작", "ui_button",
+                new Vector2(0.5f, 1), new Vector2(-112, -200), new Vector2(216, 72), 30, BeginLogin);
+            UIBuilder.CreateButton(box.transform, "ExitButton", "게임 종료", "ui_button_gray",
+                new Vector2(0.5f, 1), new Vector2(112, -200), new Vector2(216, 72), 30, QuitGame);
 
-        private Button CreateLoginButton(Transform root, string name, string label, float y,
-            UnityEngine.Events.UnityAction action)
-        {
-            Vector2 center = new Vector2(0.5f, 0.5f);
-            Image image = UIBuilder.CreatePanel(root, name, new Color(0.85f, 0.68f, 0.38f),
-                center, center, center, new Vector2(0, y), new Vector2(360, 54));
-            Text text = UIBuilder.CreateText(image.transform, "Label", label, 24, Color.black,
-                Vector2.zero, Vector2.one, center, Vector2.zero, Vector2.zero,
-                TextAnchor.MiddleCenter, FontStyle.Bold);
-            text.raycastTarget = false;
-            Button button = image.gameObject.AddComponent<Button>();
-            button.targetGraphic = image;
-            button.onClick.AddListener(action);
-            return button;
+            _loginMessage = UIBuilder.CreateText(box.transform, "LoginMessage", "", 22,
+                new Color(1f, 0.6f, 0.5f), new Vector2(0.5f, 0), new Vector2(0.5f, 0), center,
+                new Vector2(0, 32), new Vector2(540, 40), TextAnchor.MiddleCenter);
+            UIBuilder.AddOutline(_loginMessage, new Color(0, 0, 0, 0.7f));
+
+            // 캐릭터 소개 (아래 그림 4마리 밑에 이름표)
+            float[] xs = { -600, -200, 200, 600 };
+            for (int i = 0; i < 4; i++)
+            {
+                Image tag = UIBuilder.CreateImage(root, "Tag" + i, SpriteFactory.LoadUI("ui_panel"), new Color(1, 1, 1, 0.9f),
+                    new Vector2(0.5f, 0), new Vector2(0.5f, 0), center, new Vector2(xs[i], 50), new Vector2(260, 70), true);
+                Text t = UIBuilder.CreateText(tag.transform, "Text",
+                    GameConfig.AnimalNames[i] + "  <size=20>" + GameConfig.AnimalRoles[i] + "</size>", 28, GameConfig.AnimalColors[i],
+                    Vector2.zero, Vector2.one, center, Vector2.zero, Vector2.zero, TextAnchor.MiddleCenter, FontStyle.Bold);
+                t.supportRichText = true;
+            }
+            Text note = UIBuilder.CreateText(root, "AnimalNote",
+                "캐릭터는 서버가 정한 플레이어 번호 순서로 배정됩니다  (직접 선택은 서버 업데이트 예정)",
+                20, new Color(1, 1, 1, 0.85f), new Vector2(0.5f, 0), new Vector2(0.5f, 0), center,
+                new Vector2(0, 105), new Vector2(1200, 30), TextAnchor.MiddleCenter);
+            UIBuilder.AddOutline(note, new Color(0, 0, 0, 0.8f));
         }
 
         private void BeginLogin()
@@ -172,9 +222,12 @@ namespace BattleArena
             _myPlayerId = 0;
             _isPlaying = false;
             _nextRoundIn = 0f;
+            _names.Clear();
+            _seenMeInState = false;
             RemoveDisappeared(new HashSet<int>());
             foreach (var bullet in _bulletObjects.Values) Destroy(bullet);
             _bulletObjects.Clear();
+            _bulletTargets.Clear();
             StartGame();
             var connection = new NetworkClient();
             _network = connection;
@@ -213,14 +266,14 @@ namespace BattleArena
             if (_predictOn)
             {
                 _predictText.text =
-                    $"예측 ON    확인 안 됨 {_pendingInputs.Count}    " +
-                    $"보정 {_corrections}회    서버 확인 번호 {_lastAck}";
-                _predictText.color = new Color(0.55f, 0.85f, 0.98f);
+                    $"[네트워크] 예측 ON · 확인 안 됨 {_pendingInputs.Count} · " +
+                    $"보정 {_corrections}회 · 서버 확인 번호 {_lastAck}   (P 전환)";
+                _predictText.color = new Color(0.55f, 0.85f, 0.98f, 0.9f);
             }
             else
             {
-                _predictText.text = "예측 OFF   (서버 답을 기다립니다 — 조작이 무거워집니다)";
-                _predictText.color = new Color(0.98f, 0.62f, 0.14f);
+                _predictText.text = "[네트워크] 예측 OFF · 서버 답을 기다립니다 (조작이 무거워짐)   (P 전환)";
+                _predictText.color = new Color(0.98f, 0.62f, 0.14f, 0.9f);
             }
         }
 
@@ -240,6 +293,14 @@ namespace BattleArena
                 _chatLogText.text = string.Join("\n", _chatLines);
         }
 
+        private void ShowToast(string msg, Color color)
+        {
+            if (_toastText == null) return;
+            _toastText.text = msg;
+            _toastText.color = color;
+            _toastTimer = 1.5f;
+        }
+
         private void SetupCamera()
         {
             Camera cam = Camera.main;
@@ -252,8 +313,9 @@ namespace BattleArena
             }
 
             cam.orthographic     = true;
-            cam.orthographicSize = GameConfig.MAP_HEIGHT * 0.5f + 1.5f;
-            cam.transform.position = new Vector3(0, 0, -10);
+            // 위 HUD, 아래 HP창 자리 남기려고 조금 더 넓게 (경기장 크기는 그대로)
+            cam.orthographicSize = GameConfig.MAP_HEIGHT * 0.5f + 2.6f;
+            cam.transform.position = new Vector3(0, 0.15f, -10);
             cam.backgroundColor  = GameConfig.ColorBackground;
             cam.clearFlags       = CameraClearFlags.SolidColor;
         }
@@ -263,97 +325,204 @@ namespace BattleArena
             GameObject root = new GameObject("Board");
             _boardRoot = root.transform;
 
-            GameObject bg = SpriteFactory.CreateSpriteObject(
-                "Background", SpriteFactory.Square,
-                new Color(0.12f, 0.22f, 0.14f),
-                Vector3.zero,
-                1f, -10, _boardRoot);
+            // 맵 그림 1장 (20x12칸 + 바깥 5칸 여백, 한 칸 64px)
+            // 칸 중심이 PlayerState.GridToWorld 와 딱 맞게 가운데 정렬
+            GameObject map = new GameObject("Map");
+            map.transform.SetParent(_boardRoot, false);
+            map.transform.position = Vector3.zero;
+            _mapRenderer = map.AddComponent<SpriteRenderer>();
+            _mapRenderer.sortingOrder = -10;
 
-            bg.transform.localScale = new Vector3(
-                GameConfig.MAP_WIDTH + 0.6f,
-                GameConfig.MAP_HEIGHT + 0.6f, 1f);
+            SetMap(0);
+        }
 
-            for (int y = 0; y < GameConfig.MAP_HEIGHT; y++)
-            {
-                for (int x = 0; x < GameConfig.MAP_WIDTH; x++)
-                {
-                    SpriteFactory.CreateSpriteObject(
-                        $"Grid_{x}_{y}", SpriteFactory.Circle,
-                        GameConfig.ColorGrid,
-                        PlayerState.GridToWorld(x, y),
-                        0.12f, -5, _boardRoot);
-                }
-            }
+        private void SetMap(int index)
+        {
+            if (index == _mapIndex) return;
+            _mapIndex = index;
+            _mapRenderer.sprite = SpriteFactory.Load(GameConfig.MapKeys[index], 64f);
+            if (Camera.main != null) Camera.main.backgroundColor = GameConfig.MapBgColors[index];
+            if (_mapText != null) _mapText.text = GameConfig.MapNames[index];
         }
 
         private void BuildUI()
         {
             Canvas canvas = UIBuilder.CreateCanvas("GameCanvas");
             Transform root = canvas.transform;
+            Vector2 c = new Vector2(0.5f, 0.5f);
+            Vector2 tl = new Vector2(0, 1), tr = new Vector2(1, 1), bl = new Vector2(0, 0), br = new Vector2(1, 0);
+            Color outline = new Color(0, 0, 0, 0.75f);
 
-            UIBuilder.CreatePanel(root, "TopBar",
-                new Color(0.11f, 0.14f, 0.28f, 0.95f),
+            // ── 위쪽 바 ──
+            UIBuilder.CreateImage(root, "TopBar", SpriteFactory.LoadUI("ui_panel"), new Color(1, 1, 1, 0.92f),
                 new Vector2(0, 1), new Vector2(1, 1), new Vector2(0.5f, 1),
-                Vector2.zero, new Vector2(0, 70));
+                new Vector2(0, 10), new Vector2(-20, 110), true);
 
-            _scoreText = UIBuilder.CreateText(root, "ScoreText", "점수  0",
-                30, new Color(0.98f, 0.91f, 0.58f),
-                new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 1),
-                new Vector2(30, -20), new Vector2(300, 40),
+            UIBuilder.CreateImage(root, "CoinIcon", SpriteFactory.Load("item_coin0"), Color.white,
+                tl, tl, c, new Vector2(70, -48), new Vector2(64, 64));
+            UIBuilder.CreateText(root, "ScoreLabel", "점수", 20, new Color(1f, 0.9f, 0.6f),
+                tl, tl, new Vector2(0, 0.5f), new Vector2(112, -30), new Vector2(200, 30), TextAnchor.MiddleLeft, FontStyle.Bold);
+            _scoreText = UIBuilder.CreateText(root, "ScoreText", "0",
+                44, new Color(1f, 0.88f, 0.35f),
+                tl, tl, new Vector2(0, 0.5f),
+                new Vector2(110, -64), new Vector2(300, 50),
                 TextAnchor.MiddleLeft, FontStyle.Bold);
+            UIBuilder.AddOutline(_scoreText, outline, 3);
 
-            _timeText = UIBuilder.CreateText(root, "TimeText", "60",
-                34, Color.white,
-                new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1),
-                new Vector2(0, -20), new Vector2(200, 40),
+            Image timeBox = UIBuilder.CreateImage(root, "TimeBox", SpriteFactory.LoadUI("ui_button_gray"), new Color(0.55f, 0.6f, 0.85f),
+                new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -8), new Vector2(220, 92), true);
+            _timeText = UIBuilder.CreateText(timeBox.transform, "TimeText", "60",
+                54, Color.white,
+                Vector2.zero, Vector2.one, c,
+                new Vector2(0, 6), Vector2.zero,
                 TextAnchor.MiddleCenter, FontStyle.Bold);
+            UIBuilder.AddOutline(_timeText, outline, 3);
+            _roundText = UIBuilder.CreateText(timeBox.transform, "RoundText", "대기 중", 18, new Color(1, 1, 1, 0.85f),
+                new Vector2(0.5f, 0), new Vector2(0.5f, 0), c, new Vector2(0, 12), new Vector2(200, 24), TextAnchor.MiddleCenter, FontStyle.Bold);
+
+            _mapText = UIBuilder.CreateText(root, "MapText", GameConfig.MapNames[0], 28, Color.white,
+                tr, tr, new Vector2(1, 0.5f), new Vector2(-40, -34), new Vector2(600, 36), TextAnchor.MiddleRight, FontStyle.Bold);
+            UIBuilder.AddOutline(_mapText, outline);
 
             _statusText = UIBuilder.CreateText(root, "StatusText",
                 "● 서버 접속 중...",
-                20, new Color(0.98f, 0.45f, 0.45f),
-                new Vector2(1, 1), new Vector2(1, 1), new Vector2(1, 1),
-                new Vector2(-30, -22), new Vector2(400, 36),
+                22, new Color(0.98f, 0.45f, 0.45f),
+                tr, tr, new Vector2(1, 0.5f),
+                new Vector2(-40, -70), new Vector2(600, 30),
                 TextAnchor.MiddleRight);
+            UIBuilder.AddOutline(_statusText, outline);
 
+            // 네트워크 디버그 (예측) — 오른쪽 아래 조작 안내 바로 위, 작게 (로그랑 안 겹치게)
             _predictText = UIBuilder.CreateText(root, "PredictText",
                 "예측 ON",
-                20, new Color(0.55f, 0.85f, 0.98f),
-                new Vector2(0, 0), new Vector2(0, 0), new Vector2(0, 0),
-                new Vector2(30, 60), new Vector2(520, 32),
-                TextAnchor.MiddleLeft);
+                18, new Color(0.55f, 0.85f, 0.98f),
+                br, br, new Vector2(1, 0.5f),
+                new Vector2(-30, 98), new Vector2(900, 26),
+                TextAnchor.MiddleRight);
+            UIBuilder.AddOutline(_predictText, outline, 1.5f);
 
-            UIBuilder.CreateText(root, "HelpText",
-                "WASD 이동  |  SPACE 공격  |  P 예측 전환  |  R 재접속  |  ESC 종료",
-                20, new Color(0.55f, 0.60f, 0.75f),
-                new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0),
-                new Vector2(0, 24), new Vector2(800, 34),
+            // ── 오른쪽 점수판 ──
+            Image boardPanel = UIBuilder.CreateImage(root, "BoardPanel", SpriteFactory.LoadUI("ui_panel"), new Color(1, 1, 1, 0.85f),
+                tr, tr, new Vector2(1, 1), new Vector2(-20, -112), new Vector2(330, 230), true);
+            UIBuilder.CreateText(boardPanel.transform, "BoardTitle", "점수판", 24, new Color(1f, 0.85f, 0.4f),
+                new Vector2(0, 1), new Vector2(1, 1), new Vector2(0.5f, 1), new Vector2(0, -14), new Vector2(-40, 30), TextAnchor.MiddleLeft, FontStyle.Bold);
+            _boardText = UIBuilder.CreateText(boardPanel.transform, "BoardText", "", 24, Color.white,
+                new Vector2(0, 1), new Vector2(1, 1), new Vector2(0.5f, 1), new Vector2(0, -52), new Vector2(-40, 160), TextAnchor.UpperLeft);
+            _boardText.lineSpacing = 1.2f;
+            _boardText.supportRichText = true;
+
+            // ── 왼쪽 아래 : 내 HP 창 ──
+            Image hpPanel = UIBuilder.CreateImage(root, "HpPanel", SpriteFactory.LoadUI("ui_panel"), new Color(1, 1, 1, 0.92f),
+                bl, bl, new Vector2(0, 0), new Vector2(20, 20), new Vector2(480, 130), true);
+            Image frame = UIBuilder.CreateImage(hpPanel.transform, "PortraitFrame", SpriteFactory.LoadUI("ui_button_gray"), new Color(0.75f, 0.8f, 1f),
+                new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(14, 0), new Vector2(104, 104), true);
+            _hpPortrait = UIBuilder.CreateImage(frame.transform, "Portrait", SpriteFactory.Load("rabbit_idle0"), Color.white,
+                c, c, c, new Vector2(0, 4), new Vector2(100, 100));
+            _hpName = UIBuilder.CreateText(hpPanel.transform, "HpName", "", 26, Color.white,
+                new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 1), new Vector2(132, -16), new Vector2(330, 34), TextAnchor.MiddleLeft, FontStyle.Bold);
+            UIBuilder.AddOutline(_hpName, outline);
+            Image hpBack = UIBuilder.CreateImage(hpPanel.transform, "HpBack", SpriteFactory.LoadUI("ui_round"), new Color(0.12f, 0.1f, 0.15f),
+                new Vector2(0, 0), new Vector2(0, 0), new Vector2(0, 0), new Vector2(132, 24), new Vector2(320, 40), true);
+            _hpFill = UIBuilder.CreateImage(hpBack.transform, "HpFill", SpriteFactory.LoadUI("ui_round"), new Color(0.35f, 0.9f, 0.4f),
+                new Vector2(0, 0), new Vector2(0, 1), new Vector2(0, 0.5f), new Vector2(4, 0), new Vector2(312, -8), true);
+            _hpText = UIBuilder.CreateText(hpBack.transform, "HpText", "HP 100 / 100", 22, Color.white,
+                Vector2.zero, Vector2.one, c, Vector2.zero, Vector2.zero, TextAnchor.MiddleCenter, FontStyle.Bold);
+            UIBuilder.AddOutline(_hpText, outline);
+
+            // ── 로그 (HP 창 위, 예측 글자와 안 겹치게 따로 자리) ──
+            Image logPanel = UIBuilder.CreateImage(root, "LogPanel", SpriteFactory.LoadUI("ui_round"), new Color(0, 0, 0, 0.35f),
+                bl, bl, new Vector2(0, 0), new Vector2(20, 168), new Vector2(330, 200), true);
+            _chatLogText = UIBuilder.CreateText(logPanel.transform, "ChatLog",
+                "",
+                18, new Color(0.88f, 0.92f, 1f),
+                Vector2.zero, Vector2.one, c,
+                Vector2.zero, new Vector2(-30, -20),
+                TextAnchor.LowerLeft);
+            _chatLogText.horizontalOverflow = HorizontalWrapMode.Wrap;
+            _chatLogText.verticalOverflow = VerticalWrapMode.Truncate;
+
+            // ── 오른쪽 아래 : 조작 안내 ──
+            Image help = UIBuilder.CreateImage(root, "HelpPanel", SpriteFactory.LoadUI("ui_round"), new Color(0, 0, 0, 0.45f),
+                br, br, new Vector2(1, 0), new Vector2(-20, 20), new Vector2(700, 56), true);
+            UIBuilder.CreateText(help.transform, "HelpText",
+                "WASD/방향키 이동   SPACE 공격   R 재접속   ESC 종료",
+                22, new Color(0.9f, 0.92f, 1f),
+                Vector2.zero, Vector2.one, c,
+                Vector2.zero, Vector2.zero,
                 TextAnchor.MiddleCenter);
 
-            _chatLogText = UIBuilder.CreateText(root, "ChatLog",
-                "",
-                18, new Color(0.75f, 0.80f, 0.92f),
-                new Vector2(0, 0), new Vector2(0, 0), new Vector2(0, 0),
-                new Vector2(30, 100), new Vector2(600, 130),
-                TextAnchor.LowerLeft);
+            // ── 가운데 알림 (아이템 획득 등) ──
+            _toastText = UIBuilder.CreateText(root, "Toast", "", 40, Color.white,
+                c, c, c, new Vector2(0, 300), new Vector2(1000, 60), TextAnchor.MiddleCenter, FontStyle.Bold);
+            UIBuilder.AddOutline(_toastText, new Color(0, 0, 0, 0.85f), 3);
 
-            Image panel = UIBuilder.CreatePanel(root, "ResultPanel",
-                new Color(0.05f, 0.06f, 0.14f, 0.92f),
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                Vector2.zero, new Vector2(600, 420));
+            BuildWaitPanel(root);
+            BuildResultPanel(root);
+        }
+
+        private void BuildWaitPanel(Transform root)
+        {
+            Vector2 c = new Vector2(0.5f, 0.5f);
+            Image p = UIBuilder.CreateImage(root, "WaitPanel", SpriteFactory.LoadUI("ui_panel"), new Color(1, 1, 1, 0.96f),
+                c, c, c, new Vector2(0, -10), new Vector2(760, 560), true);
+            _waitPanel = p.gameObject;
+
+            Text title = UIBuilder.CreateText(p.transform, "Title", "매칭 대기 중", 48, new Color(1f, 0.85f, 0.35f),
+                new Vector2(0.5f, 1), new Vector2(0.5f, 1), c, new Vector2(0, -56), new Vector2(700, 60), TextAnchor.MiddleCenter, FontStyle.Bold);
+            UIBuilder.AddOutline(title, new Color(0, 0, 0, 0.8f), 3);
+            _waitCount = UIBuilder.CreateText(p.transform, "Count", "0 / 4", 30, Color.white,
+                new Vector2(0.5f, 1), new Vector2(0.5f, 1), c, new Vector2(0, -108), new Vector2(700, 40), TextAnchor.MiddleCenter, FontStyle.Bold);
+
+            for (int i = 0; i < 4; i++)
+            {
+                _waitRows[i] = UIBuilder.CreateImage(p.transform, "Row" + i, SpriteFactory.LoadUI("ui_round"), new Color(1, 1, 1, 0.08f),
+                    new Vector2(0.5f, 1), new Vector2(0.5f, 1), c, new Vector2(0, -175 - i * 78), new Vector2(640, 68), true);
+                _waitIcons[i] = UIBuilder.CreateImage(_waitRows[i].transform, "Icon", SpriteFactory.Load("rabbit_idle0"), Color.white,
+                    new Vector2(0, 0.5f), new Vector2(0, 0.5f), c, new Vector2(46, 4), new Vector2(76, 76));
+                _waitNames[i] = UIBuilder.CreateText(_waitRows[i].transform, "Name", "", 28, Color.white,
+                    new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(100, 0), new Vector2(520, 40), TextAnchor.MiddleLeft, FontStyle.Bold);
+                _waitNames[i].supportRichText = true;
+            }
+
+            UIBuilder.CreateText(p.transform, "Hint", "2명 이상 모이면 서버가 자동으로 게임을 시작합니다 (최대 4명)", 22, new Color(0.8f, 0.85f, 1f),
+                new Vector2(0.5f, 0), new Vector2(0.5f, 0), c, new Vector2(0, 40), new Vector2(700, 30), TextAnchor.MiddleCenter);
+
+            _waitPanel.SetActive(false);
+        }
+
+        private void BuildResultPanel(Transform root)
+        {
+            Vector2 c = new Vector2(0.5f, 0.5f);
+            Image panel = UIBuilder.CreateImage(root, "ResultPanel", SpriteFactory.LoadUI("ui_panel"), new Color(1, 1, 1, 0.97f),
+                c, c, c, new Vector2(0, -10), new Vector2(820, 600), true);
             _resultPanel = panel.gameObject;
 
             _resultText = UIBuilder.CreateText(_resultPanel.transform, "ResultText",
-                "", 28, Color.white,
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                new Vector2(0, 30), new Vector2(560, 320),
+                "", 50, new Color(1f, 0.85f, 0.35f),
+                new Vector2(0.5f, 1), new Vector2(0.5f, 1), c,
+                new Vector2(0, -60), new Vector2(760, 64),
                 TextAnchor.MiddleCenter, FontStyle.Bold);
+            UIBuilder.AddOutline(_resultText, new Color(0, 0, 0, 0.8f), 3);
+
+            for (int i = 0; i < 4; i++)
+            {
+                _resRows[i] = UIBuilder.CreateImage(_resultPanel.transform, "Rank" + i, SpriteFactory.LoadUI("ui_round"), new Color(1, 1, 1, 0.08f),
+                    new Vector2(0.5f, 1), new Vector2(0.5f, 1), c, new Vector2(0, -150 - i * 92), new Vector2(720, 82), true);
+                _resTexts[i] = UIBuilder.CreateText(_resRows[i].transform, "Name", "", 30, Color.white,
+                    new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(24, 0), new Vector2(480, 44), TextAnchor.MiddleLeft, FontStyle.Bold);
+                _resTexts[i].supportRichText = true;
+                _resIcons[i] = UIBuilder.CreateImage(_resRows[i].transform, "Icon", SpriteFactory.Load("rabbit_idle0"), Color.white,
+                    new Vector2(0, 0.5f), new Vector2(0, 0.5f), c, new Vector2(150, 6), new Vector2(92, 92));
+                _resScores[i] = UIBuilder.CreateText(_resRows[i].transform, "Score", "", 32, new Color(1f, 0.88f, 0.35f),
+                    new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-28, 0), new Vector2(200, 44), TextAnchor.MiddleRight, FontStyle.Bold);
+            }
 
             _resultHint = UIBuilder.CreateText(_resultPanel.transform, "ResultHint",
                 "",
-                22, new Color(0.60f, 0.65f, 0.80f),
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                new Vector2(0, -170), new Vector2(560, 40),
-                TextAnchor.MiddleCenter);
+                28, new Color(0.8f, 0.85f, 1f),
+                new Vector2(0.5f, 0), new Vector2(0.5f, 0), c,
+                new Vector2(0, 48), new Vector2(760, 40),
+                TextAnchor.MiddleCenter, FontStyle.Bold);
 
             _resultPanel.SetActive(false);
         }
@@ -373,15 +542,14 @@ namespace BattleArena
                 IsLocal = true,
             };
 
-            _playerObject = SpriteFactory.CreateSpriteObject(
-                "LocalPlayer", SpriteFactory.Circle,
-                GameConfig.PlayerColors[0],
-                _localPlayer.WorldPosition,
-                0.8f, 10, null);
+            _myView = PlayerView.Create("LocalPlayer", GameConfig.AnimalOf(_myPlayerId), _nickname, true,
+                _localPlayer.WorldPosition);
+            _playerObject = _myView.gameObject;
 
             _remainTime     = 0f;
             _isPlaying      = false;
             _moveTimer      = 0f;
+            _myHp = 100;
 
             ShowWaiting("서버가 판을 시작하기를 기다리는 중...");
 
@@ -400,10 +568,13 @@ namespace BattleArena
                 return;
             }
 
+            SendHelloIfNeeded();
             ProcessRemotePositions();
             ProcessServerItems();
             ProcessServerBullets();
-            InterpolateRemotes();
+            AnimateItemsAndBullets();
+            UpdateWaitPanel();
+            UpdateToast();
 
             if (Input.GetKeyDown(KeyCode.Escape))
             {
@@ -436,13 +607,25 @@ namespace BattleArena
             {
                 _nextRoundIn -= Time.deltaTime;
                 if (_resultHint != null)
-                    _resultHint.text = $"다음 판까지 {Mathf.CeilToInt(Mathf.Max(0f, _nextRoundIn))}초";
+                    _resultHint.text = $"다음 경기 시작까지 {Mathf.CeilToInt(Mathf.Max(0f, _nextRoundIn))}초";
+                if (_nextRoundIn <= 0f) _resultPanel.SetActive(false);   // 끝나면 대기 화면으로
             }
 
             if (!_isPlaying) return;
 
             HandleInput();
             UpdateTimer();
+        }
+
+        // 서버가 내 UDP 주소를 알아야 대기실 목록(STATE)에 내가 나온다.
+        // 원래 있던 MOVE 패킷을 방향 0,0 으로 보내서 주소만 등록 (패킷 구조 변경 없음)
+        private void SendHelloIfNeeded()
+        {
+            if (_udp == null || !_udp.IsRunning || _seenMeInState) return;
+            _helloTimer -= Time.deltaTime;
+            if (_helloTimer > 0f) return;
+            _helloTimer = 1f;
+            _udp.SendDirection(0, 0);
         }
 
         private void ProcessServerMessages()
@@ -477,13 +660,22 @@ namespace BattleArena
                             _pendingInputs.Clear();
                             _corrections = 0;
                             _lastAck     = 0;
+                            _seenMeInState = false;
+                            _helloTimer = 0f;
+
+                            int animal = GameConfig.AnimalOf(_myPlayerId);
+                            _myView.SetAnimal(animal);
+                            _myView.SetNickname(_nickname);
+                            _hpPortrait.sprite = SpriteFactory.Load(GameConfig.AnimalKeys[animal] + "_idle0");
+                            _hpName.text = $"{_nickname}  <size=20><color=#{ColorUtility.ToHtmlStringRGB(GameConfig.AnimalColors[animal])}>{GameConfig.AnimalNames[animal]} · {GameConfig.AnimalRoles[animal]}</color></size>";
+                            _hpName.supportRichText = true;
 
                             AddChat("위치 동기화를 시작합니다.");
                             _connecting = false;
                             _loginButton.interactable = true;
                             _nicknameInput.interactable = true;
                             _loginPanel.SetActive(false);
-                            SetStatus("● 서버 연결됨 · " + _nickname, new Color(0.18f, 0.75f, 0.44f));
+                            SetStatus("● 서버 연결됨 · " + _nickname, new Color(0.35f, 0.9f, 0.5f));
                         }
                         break;
                     }
@@ -522,6 +714,8 @@ namespace BattleArena
                         AddChat(who == _myPlayerId
                             ? $"{what}을 먹었습니다! +{points}"
                             : $"{nick}님이 {what}을 먹었습니다. +{points}");
+                        if (who == _myPlayerId)
+                            ShowToast($"{what} 획득!  +{points}", kind == (int)ItemType.Gem ? new Color(0.5f, 0.85f, 1f) : new Color(1f, 0.85f, 0.3f));
                         break;
                     }
 
@@ -535,8 +729,14 @@ namespace BattleArena
 
                         if (_localPlayer != null) _localPlayer.Score = 0;
                         _resultPanel.SetActive(false);
+                        _waitPanel.SetActive(false);
+
+                        // 맵은 판 번호로 정함 → 모든 클라가 같은 맵
+                        SetMap(GameConfig.MapOf(_roundNo));
+                        if (_roundText != null) _roundText.text = $"ROUND {_roundNo}";
 
                         AddChat($"── {_roundNo}판 시작! ({Mathf.CeilToInt(_remainTime)}초) ──");
+                        ShowToast($"ROUND {_roundNo}  START!", new Color(1f, 0.9f, 0.4f));
                         UpdateUI();
                         break;
                     }
@@ -570,21 +770,24 @@ namespace BattleArena
             _lastAck = ackSeq;
 
             HashSet<int> alive = new HashSet<int>();
+            _names.Clear();
 
             foreach (var p in players)
             {
+                _names[p.PlayerId] = p.Nickname;
+
                 if (p.PlayerId == _myPlayerId)
                 {
+                    _seenMeInState = true;
                     ReconcileLocal(p.X, p.Y, ackSeq);
-                    _playerObject.SetActive(p.Hp > 0);
-                    _statusText.text = $"HP : {p.Hp}/100";
+                    _myView.SetHp(p.Hp);
+                    SetMyHp(p.Hp);
                     continue;
                 }
 
                 alive.Add(p.PlayerId);
 
                 Vector3 worldPos = PlayerState.GridToWorld(p.X, p.Y);
-                _remoteTargets[p.PlayerId] = worldPos;
 
                 if (!_remoteObjects.ContainsKey(p.PlayerId))
                 {
@@ -592,42 +795,48 @@ namespace BattleArena
                     AddChat($"{p.Nickname}님이 보이기 시작했습니다.");
                 }
 
-                _remoteObjects[p.PlayerId].SetActive(p.Hp > 0);
-                _remoteLabels[p.PlayerId].GetComponent<TextMesh>().text = $"{p.Nickname} HP:{p.Hp}";
-
-                if (_remoteLabels.TryGetValue(p.PlayerId, out GameObject label) && label != null)
-                    label.transform.position = _remoteObjects[p.PlayerId].transform.position
-                                               + Vector3.up * 0.65f;
+                PlayerView v = _remoteObjects[p.PlayerId];
+                v.Target = worldPos;
+                v.SetNickname(p.Nickname);
+                v.SetHp(p.Hp);
             }
 
             RemoveDisappeared(alive);
         }
 
+        private void SetMyHp(int hp)
+        {
+            if (hp < _myHp && hp >= 0 && Camera.main != null)
+                StartCoroutine(Shake(0.15f, hp == 0 ? 0.25f : 0.12f));
+            _myHp = hp;
+            float r = Mathf.Clamp01(hp / 100f);
+            if (_hpFill != null)
+            {
+                _hpFill.rectTransform.sizeDelta = new Vector2(312 * r, -8);
+                _hpFill.enabled = hp > 0;
+                _hpFill.color = r > 0.5f ? new Color(0.35f, 0.9f, 0.4f) : (r > 0.25f ? new Color(1f, 0.8f, 0.2f) : new Color(1f, 0.3f, 0.25f));
+            }
+            if (_hpText != null) _hpText.text = hp > 0 ? $"HP {hp} / 100" : "탈락 — 다음 판을 기다리세요";
+        }
+
+        private System.Collections.IEnumerator Shake(float time, float power)
+        {
+            Transform cam = Camera.main.transform;
+            Vector3 basePos = new Vector3(0, 0.15f, -10);
+            float t = 0;
+            while (t < time)
+            {
+                t += Time.deltaTime;
+                cam.position = basePos + (Vector3)Random.insideUnitCircle * power;
+                yield return null;
+            }
+            cam.position = basePos;
+        }
+
         private void CreateRemotePlayer(RemotePlayer p, Vector3 pos)
         {
-            Color color = GameConfig.PlayerColors[
-                1 + (p.PlayerId % (GameConfig.PlayerColors.Length - 1))];
-
-            GameObject go = SpriteFactory.CreateSpriteObject(
-                $"Remote_{p.PlayerId}", SpriteFactory.Circle,
-                color, pos, 0.8f, 9, null);
-
-            _remoteObjects[p.PlayerId] = go;
-
-            GameObject labelGo = new GameObject($"Label_{p.PlayerId}");
-            labelGo.transform.position = pos + Vector3.up * 0.65f;
-
-            TextMesh tm = labelGo.AddComponent<TextMesh>();
-            tm.text = p.Nickname;
-            tm.fontSize = 48;
-            tm.characterSize = 0.08f;
-            tm.anchor = TextAnchor.MiddleCenter;
-            tm.color = color;
-
-            MeshRenderer mr = labelGo.GetComponent<MeshRenderer>();
-            if (mr != null) mr.sortingOrder = 20;
-
-            _remoteLabels[p.PlayerId] = labelGo;
+            PlayerView v = PlayerView.Create($"Remote_{p.PlayerId}", GameConfig.AnimalOf(p.PlayerId), p.Nickname, false, pos);
+            _remoteObjects[p.PlayerId] = v;
         }
 
         private void RemoveDisappeared(HashSet<int> alive)
@@ -639,28 +848,10 @@ namespace BattleArena
 
             foreach (int id in toRemove)
             {
-                if (_remoteObjects.TryGetValue(id, out GameObject go) && go != null)
-                    Destroy(go);
-                if (_remoteLabels.TryGetValue(id, out GameObject label) && label != null)
-                    Destroy(label);
+                if (_remoteObjects.TryGetValue(id, out PlayerView v) && v != null)
+                    Destroy(v.gameObject);
 
                 _remoteObjects.Remove(id);
-                _remoteLabels.Remove(id);
-                _remoteTargets.Remove(id);
-            }
-        }
-
-        private void InterpolateRemotes()
-        {
-            foreach (var pair in _remoteObjects)
-            {
-                GameObject go = pair.Value;
-                if (go == null) continue;
-
-                if (!_remoteTargets.TryGetValue(pair.Key, out Vector3 target)) continue;
-
-                go.transform.position = Vector3.Lerp(
-                    go.transform.position, target, Time.deltaTime * 12f);
             }
         }
 
@@ -685,7 +876,10 @@ namespace BattleArena
             if (Input.GetKeyDown(KeyCode.Space))
             {
                 if (_udp != null && _udp.IsRunning)
+                {
                     _udp.SendFire(_fireDx, _fireDy);
+                    if (_myHp > 0) _myView.PlayAttack();
+                }
             }
 
             _moveTimer -= Time.deltaTime;
@@ -727,10 +921,10 @@ namespace BattleArena
 
         private void DrawLocalPlayer()
         {
-            if (_playerObject == null || _localPlayer == null) return;
+            if (_myView == null || _localPlayer == null) return;
 
-            _playerObject.transform.position =
-                PlayerState.GridToWorld(_localPlayer.X, _localPlayer.Y);
+            // 위치 값은 바로 바꾸고, 그림은 PlayerView 가 부드럽게 따라감
+            _myView.Target = PlayerState.GridToWorld(_localPlayer.X, _localPlayer.Y);
         }
 
         private void ReconcileLocal(int serverX, int serverY, int ackSeq)
@@ -779,14 +973,28 @@ namespace BattleArena
 
                 if (!_bulletObjects.ContainsKey(b.ItemId))
                 {
-                    _bulletObjects[b.ItemId] =
-                        SpriteFactory.CreateSpriteObject(
+                    GameObject go = SpriteFactory.CreateSpriteObject(
                             $"Bullet_{b.ItemId}",
-                            SpriteFactory.Circle,
-                            Color.red, pos, 0.25f, 15, null);
+                            SpriteFactory.Load("bullet", 80),
+                            Color.white, pos, 1f, 15, null);
+                    _bulletObjects[b.ItemId] = go;
+
+                    // 새 총알이 생긴 칸 근처 플레이어 → 공격 모션 (서버가 만든 총알 기준)
+                    PlayAttackNear(pos);
+                }
+                else
+                {
+                    // 방향은 서버가 안 보내줘서 이전 위치랑 비교해서 돌림
+                    Vector3 before = _bulletTargets[b.ItemId];
+                    Vector3 dir = pos - before;
+                    if (dir.sqrMagnitude > 0.01f)
+                    {
+                        float ang = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg;
+                        _bulletObjects[b.ItemId].transform.rotation = Quaternion.Euler(0, 0, ang);
+                    }
                 }
 
-                _bulletObjects[b.ItemId].transform.position = pos;
+                _bulletTargets[b.ItemId] = pos;
             }
 
             var gone = new List<int>();
@@ -799,7 +1007,20 @@ namespace BattleArena
             {
                 Destroy(_bulletObjects[id]);
                 _bulletObjects.Remove(id);
+                _bulletTargets.Remove(id);
             }
+        }
+
+        private void PlayAttackNear(Vector3 pos)
+        {
+            PlayerView best = null;
+            float bestDist = 1.6f;
+            foreach (var v in _remoteObjects.Values)
+            {
+                float d = Vector3.Distance(v.Target, pos);
+                if (d < bestDist) { bestDist = d; best = v; }
+            }
+            if (best != null) best.PlayAttack();
         }
 
         private void ProcessServerItems()
@@ -821,11 +1042,16 @@ namespace BattleArena
                 bool gem = it.Type == (int)ItemType.Gem;
 
                 GameObject go = SpriteFactory.CreateSpriteObject(
-                    $"Item_{it.ItemId}", SpriteFactory.Circle,
-                    gem ? GameConfig.ColorGem : GameConfig.ColorCoin, pos,
-                    gem ? 0.55f : 0.4f, 5, null);
+                    $"Item_{it.ItemId}", SpriteFactory.Load(gem ? "item_gem0" : "item_coin0", 100),
+                    Color.white, pos,
+                    gem ? 0.95f : 0.8f, 5, null);
+
+                // 아이템 밑 그림자
+                SpriteFactory.CreateSpriteObject("Shadow", SpriteFactory.Load("shadow", 200),
+                    Color.white, pos + new Vector3(0, -0.28f, 0), 1f, 4, go.transform);
 
                 _itemObjects[it.ItemId] = go;
+                _itemTypes[it.ItemId] = it.Type;
             }
 
             var gone = new List<int>();
@@ -834,10 +1060,50 @@ namespace BattleArena
 
             foreach (int id in gone)
             {
-                if (_itemObjects.TryGetValue(id, out GameObject go) && go != null)
+                GameObject go = _itemObjects[id];
+                if (go != null)
+                {
+                    // 판 도중에 사라졌으면 누가 먹은 것 → 반짝이
+                    if (_isPlaying && SomeoneNear(go.transform.position))
+                    {
+                        bool gem = _itemTypes.TryGetValue(id, out int t) && t == (int)ItemType.Gem;
+                        Fx.Burst(go.transform.position, gem ? new Color(0.5f, 0.85f, 1f) : new Color(1f, 0.85f, 0.3f));
+                    }
                     Destroy(go);
-
+                }
                 _itemObjects.Remove(id);
+                _itemTypes.Remove(id);
+            }
+        }
+
+        // 판 끝날 때 아이템이 한꺼번에 지워지는 경우는 빼려고 (누가 그 칸에 있을 때만)
+        private bool SomeoneNear(Vector3 pos)
+        {
+            if (_myView != null && Vector3.Distance(_myView.Target, pos) < 0.6f) return true;
+            foreach (var v in _remoteObjects.Values)
+                if (v != null && Vector3.Distance(v.Target, pos) < 0.6f) return true;
+            return false;
+        }
+
+        // 아이템 반짝/둥실, 총알 부드럽게 이동
+        private void AnimateItemsAndBullets()
+        {
+            int frame = (int)(Time.time * 8f) % 4;
+            foreach (var kv in _itemObjects)
+            {
+                if (kv.Value == null) continue;
+                bool gem = _itemTypes.TryGetValue(kv.Key, out int t) && t == (int)ItemType.Gem;
+                SpriteRenderer sr = kv.Value.GetComponent<SpriteRenderer>();
+                sr.sprite = SpriteFactory.Load((gem ? "item_gem" : "item_coin") + frame, 100);
+                // 그림만 위아래로 (오브젝트 위치=서버 칸 그대로)
+                sr.transform.GetChild(0).localPosition = new Vector3(0, -0.3f - Mathf.Sin(Time.time * 4f + kv.Key) * 0.05f, 0);
+            }
+
+            foreach (var kv in _bulletObjects)
+            {
+                if (kv.Value == null) continue;
+                if (_bulletTargets.TryGetValue(kv.Key, out Vector3 target))
+                    kv.Value.transform.position = Vector3.Lerp(kv.Value.transform.position, target, Time.deltaTime * 20f);
             }
         }
 
@@ -848,6 +1114,7 @@ namespace BattleArena
                 if (kv.Value != null) Destroy(kv.Value);
             }
             _itemObjects.Clear();
+            _itemTypes.Clear();
         }
 
         private void UpdateTimer()
@@ -858,14 +1125,61 @@ namespace BattleArena
             UpdateUI();
         }
 
+        private void UpdateToast()
+        {
+            if (_toastText == null) return;
+            _toastTimer -= Time.deltaTime;
+            Color c = _toastText.color;
+            c.a = Mathf.Clamp01(_toastTimer / 0.4f);
+            _toastText.color = c;
+            _toastText.transform.localScale = Vector3.one * (1f + Mathf.Clamp01(_toastTimer - 1.2f) * 0.6f);
+        }
+
+        // 대기 화면 : 서버 STATE 에 실제로 들어있는 사람만 보여줌
+        private void UpdateWaitPanel()
+        {
+            if (_waitPanel == null) return;
+            bool show = !_isPlaying && !_resultPanel.activeSelf && _myPlayerId > 0;
+            if (_waitPanel.activeSelf != show) _waitPanel.SetActive(show);
+            if (!show) return;
+
+            List<int> ids = new List<int>(_names.Keys);
+            ids.Sort();
+            _waitCount.text = $"접속 인원  {ids.Count} / {GameConfig.MAX_PLAYERS}";
+
+            for (int i = 0; i < 4; i++)
+            {
+                if (i < ids.Count)
+                {
+                    int id = ids[i];
+                    int animal = GameConfig.AnimalOf(id);
+                    _waitIcons[i].enabled = true;
+                    _waitIcons[i].sprite = SpriteFactory.Load(GameConfig.AnimalKeys[animal] + "_idle" + ((int)(Time.time * 2 + i) % 2));
+                    string me = id == _myPlayerId ? "  <color=#FFD84A>(나)</color>" : "";
+                    _waitNames[i].text = $"{_names[id]}{me}   <size=20><color=#BFC8FF>{GameConfig.AnimalNames[animal]}</color></size>";
+                    _waitRows[i].color = id == _myPlayerId ? new Color(1f, 0.85f, 0.3f, 0.25f) : new Color(1, 1, 1, 0.1f);
+                }
+                else
+                {
+                    _waitIcons[i].enabled = false;
+                    _waitNames[i].text = "<color=#7F86A8>빈 자리 — 다른 플레이어를 기다리는 중...</color>";
+                    _waitRows[i].color = new Color(1, 1, 1, 0.04f);
+                }
+            }
+        }
+
         private void EndGame(int roundNo, string board)
         {
             _isPlaying  = false;
             _remainTime = 0f;
             UpdateUI();
+            _waitPanel.SetActive(false);
 
-            var sb = new System.Text.StringBuilder();
-            sb.Append($"{roundNo}판 결과\n\n");
+            _resultText.text = $"ROUND {roundNo} 결과";
+
+            // 닉네임 → 플레이어 번호 (캐릭터 그림 찾으려고)
+            Dictionary<string, int> idOf = new Dictionary<string, int>();
+            foreach (var kv in _names) idOf[kv.Value] = kv.Key;
 
             int shown = 0;
             if (!string.IsNullOrEmpty(board))
@@ -874,35 +1188,49 @@ namespace BattleArena
                 {
                     string[] f = row.Split(',');
                     if (f.Length < 3) continue;
+                    if (shown >= 4) break;
 
                     bool me = _localPlayer != null && f[1] == _nickname;
-                    sb.Append(me ? $"{f[0]}위  {f[1]}  {f[2]}점   ← 나\n" : $"{f[0]}위  {f[1]}  {f[2]}점\n");
+                    string medal = f[0] == "1" ? "#FFD84A" : (f[0] == "2" ? "#D8E0F0" : (f[0] == "3" ? "#E0A070" : "#FFFFFF"));
+                    _resRows[shown].gameObject.SetActive(true);
+                    _resTexts[shown].text = $"<color={medal}>{f[0]}위</color>              {f[1]}" + (me ? "  <color=#FFD84A>(나)</color>" : "");
+                    _resScores[shown].text = $"{f[2]}점";
+                    _resRows[shown].color = me ? new Color(1f, 0.85f, 0.3f, 0.3f) : new Color(1, 1, 1, 0.08f);
 
-                    if (++shown >= 6) break;
+                    if (idOf.TryGetValue(f[1], out int pid))
+                    {
+                        _resIcons[shown].enabled = true;
+                        _resIcons[shown].sprite = SpriteFactory.Load(GameConfig.AnimalKeys[GameConfig.AnimalOf(pid)] + "_idle0");
+                    }
+                    else _resIcons[shown].enabled = false;
+
+                    shown++;
                 }
             }
 
-            if (shown == 0) sb.Append("참가자 없음\n");
+            for (int i = shown; i < 4; i++) _resRows[i].gameObject.SetActive(false);
+            if (shown == 0) _resultText.text = $"ROUND {roundNo} 결과\n참가자 없음";
 
-            _resultText.text = sb.ToString();
             if (_resultHint != null)
-                _resultHint.text = $"다음 판까지 {Mathf.CeilToInt(_nextRoundIn)}초";
+                _resultHint.text = $"다음 경기 시작까지 {Mathf.CeilToInt(_nextRoundIn)}초";
             _resultPanel.SetActive(true);
+            if (_roundText != null) _roundText.text = "경기 종료";
 
             AddChat($"── {roundNo}판 끝 ──");
         }
 
         private void ShowWaiting(string message)
         {
-            if (_resultPanel == null) return;
-            _resultText.text = message;
-            if (_resultHint != null) _resultHint.text = "";
-            _resultPanel.SetActive(true);
+            // 예전에는 결과창에 글자로 띄웠는데 이제 대기 화면(UpdateWaitPanel)이 따로 있음
+            if (_resultPanel != null) _resultPanel.SetActive(false);
+            if (_roundText != null) _roundText.text = "대기 중";
         }
 
         private void ApplyScoreBoard()
         {
             if (string.IsNullOrEmpty(_scoreBoard)) return;
+
+            var sb = new System.Text.StringBuilder();
 
             foreach (string row in _scoreBoard.Split('|'))
             {
@@ -914,7 +1242,13 @@ namespace BattleArena
 
                 if (id == _myPlayerId && _localPlayer != null)
                     _localPlayer.Score = score;
+
+                string col = ColorUtility.ToHtmlStringRGB(GameConfig.AnimalColors[GameConfig.AnimalOf(id)]);
+                if (id == _myPlayerId) sb.Append($"<color=#FFD84A>▶ {f[1]}</color>  {score}\n");
+                else sb.Append($"<color=#{col}>●</color> {f[1]}  {score}\n");
             }
+
+            if (_boardText != null) _boardText.text = sb.ToString();
 
             UpdateUI();
         }
@@ -922,15 +1256,15 @@ namespace BattleArena
         private void UpdateUI()
         {
             if (_scoreText != null)
-                _scoreText.text = $"점수  {_localPlayer.Score}";
+                _scoreText.text = $"{_localPlayer.Score}";
 
             if (_timeText != null)
             {
                 int sec = Mathf.CeilToInt(_remainTime);
-                _timeText.text = sec.ToString();
+                _timeText.text = _isPlaying ? sec.ToString() : "--";
 
-                _timeText.color = sec <= 10
-                    ? new Color(0.98f, 0.38f, 0.40f)
+                _timeText.color = _isPlaying && sec <= 10
+                    ? new Color(1f, 0.38f, 0.40f)
                     : Color.white;
             }
         }
