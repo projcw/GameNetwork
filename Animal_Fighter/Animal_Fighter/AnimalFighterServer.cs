@@ -14,6 +14,8 @@ namespace Animal_Fighter
 
         private const int PORT = 7777;
 
+        private const int MAX_PLAYERS = 4;
+
         private Socket? _listenSocket;
         private int _nextPlayerId = 0;
 
@@ -85,6 +87,13 @@ namespace Animal_Fighter
             while (true)
             {
                 Socket clientSocket = await _listenSocket.AcceptAsync();
+
+                if (_sessions.Count >= MAX_PLAYERS)
+                {
+                    Console.WriteLine("[접속 거부] 최대 접속 인원 초과");
+                    clientSocket.Close();
+                    continue;
+                }
 
                 int playerId = Interlocked.Increment(ref _nextPlayerId);
 
