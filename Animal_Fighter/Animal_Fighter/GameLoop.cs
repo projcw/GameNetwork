@@ -298,6 +298,12 @@ namespace Animal_Fighter
                 }
                 s.LastSeq = cmd.Seq;
 
+                if (!s.IsAlive)
+                {
+                    s.AckSeq = cmd.Seq;
+                    continue;
+                }
+
                 if (Math.Abs(cmd.Dx) > 1 || Math.Abs(cmd.Dy) > 1)
                 {
                     _rejectCount++;
@@ -376,6 +382,17 @@ namespace Animal_Fighter
                     {
                         s.Hp = Math.Max(0, s.Hp - 20);
 
+                        if (s.Hp == 0)
+                        {
+                            s.IsAlive = false;
+
+                            var owner = AnimalFighterServer.Instance.FindSession(b.OwnerId);
+                            if (owner != null)
+                                owner.Kills++;
+
+                            Console.WriteLine($"[사망] {s.Nickname}");
+                        }
+
                         Console.WriteLine($"[피격] {s.Nickname} HP: {s.Hp}");
 
                         _bullets.RemoveAt(i);
@@ -389,6 +406,12 @@ namespace Animal_Fighter
         {
             foreach (var s in sessions)
             {
+                if (!s.IsAlive)
+                {
+                    _pending.Remove(s.PlayerId);
+                    continue;
+                }
+
                 if (!DefenseOff && _tick < s.NextStepTick) continue;
 
                 if (!_pending.TryGetValue(s.PlayerId, out Queue<InputCommand>? q)) continue;
@@ -440,7 +463,7 @@ namespace Animal_Fighter
 
             foreach (var s in sessions)
             {
-                if (s.UdpEndPoint == null) continue;   // 아직 게임에 안 들어온 사람
+                if (s.UdpEndPoint == null || !s.IsAlive) continue;
 
                 foreach (var item in _items.Values)
                 {
@@ -448,13 +471,13 @@ namespace Animal_Fighter
                     if (Math.Abs(item.Y - s.Y) > PICK_RANGE) continue;
 
                     taken.Add((s, item));
-                    break;      // 한 틱에 하나만
+                    break;
                 }
             }
 
             foreach (var (who, what) in taken)
             {
-                if (!_items.Remove(what.Id)) continue;   // 이미 누가 가져감
+                if (!_items.Remove(what.Id)) continue;
 
                 who.Score += what.Points;
                 if (what.Type == 1) who.Gems++;
