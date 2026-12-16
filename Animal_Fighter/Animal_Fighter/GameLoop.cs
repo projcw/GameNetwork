@@ -122,6 +122,18 @@ namespace Animal_Fighter
 
         private void UpdateRound(List<ClientSession> sessions)
         {
+            if (_inRound)
+            {
+                var players = sessions.FindAll(s => s.UdpEndPoint != null);
+                var alive = players.FindAll(s => s.IsAlive);
+
+                if (players.Count >= 2 && alive.Count <= 1)
+                {
+                    EndRound(sessions);
+                    return;
+                }
+            }
+
             if (DateTime.Now < _phaseEndsAt) return;
 
             if (_inRound) EndRound(sessions);
@@ -172,8 +184,16 @@ namespace Animal_Fighter
             _bullets.Clear();
 
             var players = sessions.FindAll(s => s.UdpEndPoint != null);
-            players.Sort((a, b) => b.Score != a.Score ? b.Score.CompareTo(a.Score)
-                                                      : a.PlayerId.CompareTo(b.PlayerId));
+
+            players.Sort((a, b) =>
+            {
+                if (a.IsAlive != b.IsAlive) return b.IsAlive.CompareTo(a.IsAlive);
+                if (a.Hp != b.Hp) return b.Hp.CompareTo(a.Hp);
+                if (a.Kills != b.Kills) return b.Kills.CompareTo(a.Kills);
+                if (a.Score != b.Score) return b.Score.CompareTo(a.Score);
+
+                return a.PlayerId.CompareTo(b.PlayerId);
+            });
 
             var board = new StringBuilder();
             for (int i = 0; i < players.Count; i++)
