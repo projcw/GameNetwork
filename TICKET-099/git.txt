@@ -1,0 +1,47 @@
+GitHub 주소: https://github.com/projcw/GameNetwork/tree/ticket-099-review
+
+* cb79d69 (HEAD -> ticket-099-review, origin/ticket-099-review) 접속 종료 시 퇴장 알림 누락 수정
+* 901b9d5 UDP 수신 소켓 바인딩 누락 수정
+* 3d7cc1a UDP 사용자 주소 불일치 패킷 차단
+* 960fcc2 UDP 수신 데이터 길이 처리 수정
+* bf73e33 UDP 중복 패킷 처리 수정
+* 3aa029a 비정상 패킷 처리 시 서버 종료 방지
+* 29d2e2e TCP 분할 수신 시 전체 바이트를 읽도록 수정
+* f4a8ff9 TICKET-099 학번, 이름 설정 및 빌드 산출물 추적 제외
+* 7f79d1d TICKET-099 외주 납품 원본 추가
+*   60b3716 (origin/main, origin/HEAD, main) Merge branch 'main' of https://github.com/projcw/GameNetwork
+|\
+| * a1e53c4 Delete .vs directory
+| * 1402048 패킷 추가
+| * 0d55944 Delete KakaoTalk_20260918_095704387.png
+* | 705ef1d add: 4주차 실습
+|/
+*   bc33a9b Merge branch 'main' of https://github.com/projcw/GameNetwork
+|\
+| * 8e52674 패킷 5가지
+| * 54cb3fe Rename 서버 기능 정의 명세서.png to 서버 기능 정의_명세서.png
+| * 628fb72 Rename KakaoTalk_20260911_115227676.png to 서버 기능 정의 명세서.png
+| * b341b58 Add files via upload
+* | 8c08415 핵심 패킷
+|\|
+| *   f61062b 수정
+| |\
+* | \   7be5c37 서버 기능 정의 명세서 수정
+|\ \ \
+| |/ /
+|/| /
+| |/
+| *   314aaa6 서버 명세서
+| |\
+* | \   4c4a106 서버 명세서
+|\ \ \
+| |/ /
+|/| /
+| |/
+| * fc784c8 Update README.md
+| * cfcd21d Add 정채원 to team members list
+* | 9f41d66 명세서
+|/
+* f9cd6dd 팀원 수정
+* 4f8fe7b 팀원 수정
+* b75663a Initial commit
