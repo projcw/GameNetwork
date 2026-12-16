@@ -1,6 +1,7 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.EventSystems;
 
 namespace BattleArena
 {
@@ -63,6 +64,13 @@ namespace BattleArena
         private Dictionary<int, GameObject> _remoteLabels = new Dictionary<int, GameObject>();
 
 
+        private GameObject _loginPanel;
+        private InputField _nicknameInput;
+        private Button _loginButton;
+        private Text _loginMessage;
+        private bool _connecting;
+        private float _loginDeadline;
+
         private void Start()
         {
             SetupCamera();
@@ -70,51 +78,131 @@ namespace BattleArena
             BuildUI();
             StartGame();
 
+            BuildLoginUI();
+        }
+
+        private void BuildLoginUI()
+        {
+            if (EventSystem.current == null)
+            {
+                var events = new GameObject("EventSystem");
+                events.AddComponent<EventSystem>();
+                events.AddComponent<StandaloneInputModule>();
+            }
+
+            Canvas canvas = UIBuilder.CreateCanvas("LoginCanvas");
+            canvas.sortingOrder = 100;
+            _loginPanel = canvas.gameObject;
+            Vector2 center = new Vector2(0.5f, 0.5f);
+            Transform root = UIBuilder.CreatePanel(canvas.transform, "LoginBackground",
+                new Color(0.06f, 0.13f, 0.10f), Vector2.zero, Vector2.one,
+                center, Vector2.zero, Vector2.zero).transform;
+
+            UIBuilder.CreateText(root, "Title", "ANIMAL FIGHTER", 58,
+                new Color(1f, 0.84f, 0.48f), center, center, center,
+                new Vector2(0, 190), new Vector2(800, 80), TextAnchor.MiddleCenter, FontStyle.Bold);
+            UIBuilder.CreateText(root, "Subtitle", "멀티플레이 생존 배틀", 24, Color.white,
+                center, center, center, new Vector2(0, 125), new Vector2(500, 40), TextAnchor.MiddleCenter);
+
+            Image input = UIBuilder.CreatePanel(root, "NicknameInput", Color.white,
+                center, center, center, new Vector2(0, 35), new Vector2(360, 54));
+            Text value = UIBuilder.CreateText(input.transform, "Value", "", 24, Color.black,
+                Vector2.zero, Vector2.one, center, Vector2.zero, new Vector2(-24, -8), TextAnchor.MiddleLeft);
+            value.horizontalOverflow = HorizontalWrapMode.Wrap;
+            value.raycastTarget = false;
+            Text placeholder = UIBuilder.CreateText(input.transform, "Placeholder", "닉네임을 입력하세요", 22,
+                Color.gray, Vector2.zero, Vector2.one, center, Vector2.zero,
+                new Vector2(-24, -8), TextAnchor.MiddleLeft);
+            placeholder.raycastTarget = false;
+            _nicknameInput = input.gameObject.AddComponent<InputField>();
+            _nicknameInput.targetGraphic = input;
+            _nicknameInput.textComponent = value;
+            _nicknameInput.placeholder = placeholder;
+            _nicknameInput.characterLimit = 20;
+            _nicknameInput.lineType = InputField.LineType.SingleLine;
+
+            _loginButton = CreateLoginButton(root, "StartButton", "게임 시작", -40, BeginLogin);
+            CreateLoginButton(root, "ExitButton", "게임 종료", -110, QuitGame);
+            _loginMessage = UIBuilder.CreateText(root, "LoginMessage", "", 20,
+                new Color(1f, 0.55f, 0.45f), center, center, center,
+                new Vector2(0, -180), new Vector2(700, 40), TextAnchor.MiddleCenter);
+        }
+
+        private Button CreateLoginButton(Transform root, string name, string label, float y,
+            UnityEngine.Events.UnityAction action)
+        {
+            Vector2 center = new Vector2(0.5f, 0.5f);
+            Image image = UIBuilder.CreatePanel(root, name, new Color(0.85f, 0.68f, 0.38f),
+                center, center, center, new Vector2(0, y), new Vector2(360, 54));
+            Text text = UIBuilder.CreateText(image.transform, "Label", label, 24, Color.black,
+                Vector2.zero, Vector2.one, center, Vector2.zero, Vector2.zero,
+                TextAnchor.MiddleCenter, FontStyle.Bold);
+            text.raycastTarget = false;
+            Button button = image.gameObject.AddComponent<Button>();
+            button.targetGraphic = image;
+            button.onClick.AddListener(action);
+            return button;
+        }
+
+        private void BeginLogin()
+        {
+            if (_connecting) return;
+            string nick = _nicknameInput.text.Trim();
+            if (nick.Length == 0 || nick.IndexOfAny(new[] { ',', '|', '\r', '\n' }) >= 0)
+            {
+                _loginMessage.text = "닉네임을 입력하세요. 쉼표와 | 문자는 사용할 수 없습니다.";
+                return;
+            }
+            _nickname = nick;
             ConnectToServer();
         }
 
         private async void ConnectToServer()
         {
+            if (_connecting) return;
+            _connecting = true;
+            _loginPanel.SetActive(true);
+            _loginButton.interactable = false;
+            _nicknameInput.interactable = false;
+            _loginMessage.text = "서버 접속 중...";
+            _loginDeadline = Time.realtimeSinceStartup + 10f;
             _network?.Disconnect();
             _udp?.Stop();
-            _udp        = null;
+            _udp = null;
             _myPlayerId = 0;
-
-            _nickname = ChooseNickname();
-
-            _network = new NetworkClient();
-            bool ok = await _network.ConnectAsync(_nickname);
-
-            if (ok)
+            _isPlaying = false;
+            _nextRoundIn = 0f;
+            RemoveDisappeared(new HashSet<int>());
+            foreach (var bullet in _bulletObjects.Values) Destroy(bullet);
+            _bulletObjects.Clear();
+            StartGame();
+            var connection = new NetworkClient();
+            _network = connection;
+            bool ok = await connection.ConnectAsync(_nickname);
+            if (this == null || _network != connection)
             {
-                SetStatus("● 서버 연결됨 · " + _nickname, new Color(0.18f, 0.75f, 0.44f));
+                connection.Disconnect();
+                return;
             }
-            else
-            {
-                SetStatus("● 서버 미연결 (서버를 켜주세요)", new Color(0.98f, 0.45f, 0.45f));
-                AddChat("서버에 접속하지 못했습니다.");
-                AddChat("Animal Fighter 서버를 실행한 뒤 R 키를 눌러주세요.");
-            }
+            if (!ok) LoginFailed("서버에 접속하지 못했습니다. 서버를 확인하세요.");
         }
 
-        private static string ChooseNickname()
+        private void LoginFailed(string message)
         {
-            string[] args = System.Environment.GetCommandLineArgs();
-            for (int i = 0; i < args.Length - 1; i++)
-                if (args[i] == "-nick" && !string.IsNullOrWhiteSpace(args[i + 1]))
-                    return args[i + 1];
+            _network?.Disconnect();
+            _network = null;
+            _connecting = false;
+            _loginButton.interactable = true;
+            _nicknameInput.interactable = true;
+            _loginMessage.text = message;
+        }
 
+        private void QuitGame()
+        {
 #if UNITY_EDITOR
-            string saved = PlayerPrefs.GetString("BattleArena.Nickname", "");
-            if (string.IsNullOrEmpty(saved))
-            {
-                saved = "Player" + UnityEngine.Random.Range(100, 999);
-                PlayerPrefs.SetString("BattleArena.Nickname", saved);
-                PlayerPrefs.Save();
-            }
-            return saved;
+            UnityEditor.EditorApplication.isPlaying = false;
 #else
-            return "Player" + UnityEngine.Random.Range(100, 999);
+            Application.Quit();
 #endif
         }
 
@@ -245,7 +333,7 @@ namespace BattleArena
                 "",
                 18, new Color(0.75f, 0.80f, 0.92f),
                 new Vector2(0, 0), new Vector2(0, 0), new Vector2(0, 0),
-                new Vector2(30, 70), new Vector2(600, 130),
+                new Vector2(30, 100), new Vector2(600, 130),
                 TextAnchor.LowerLeft);
 
             Image panel = UIBuilder.CreatePanel(root, "ResultPanel",
@@ -304,6 +392,14 @@ namespace BattleArena
         {
             ProcessServerMessages();
 
+            if (_loginPanel.activeSelf)
+            {
+                if (_connecting && Time.realtimeSinceStartup >= _loginDeadline)
+                    LoginFailed("로그인 응답이 없습니다. 다시 시도하세요.");
+                if (Input.GetKeyDown(KeyCode.Escape)) QuitGame();
+                return;
+            }
+
             ProcessRemotePositions();
             ProcessServerItems();
             ProcessServerBullets();
@@ -332,7 +428,6 @@ namespace BattleArena
 
             if (Input.GetKeyDown(KeyCode.R))
             {
-                StartGame();
                 ConnectToServer();
                 return;
             }
@@ -384,6 +479,11 @@ namespace BattleArena
                             _lastAck     = 0;
 
                             AddChat("위치 동기화를 시작합니다.");
+                            _connecting = false;
+                            _loginButton.interactable = true;
+                            _nicknameInput.interactable = true;
+                            _loginPanel.SetActive(false);
+                            SetStatus("● 서버 연결됨 · " + _nickname, new Color(0.18f, 0.75f, 0.44f));
                         }
                         break;
                     }
@@ -393,6 +493,11 @@ namespace BattleArena
                     {
                         string msg = JsonUtilityWrapper.GetString(json, "Message");
                         AddChat(msg);
+                        if (_connecting && type == 21)
+                        {
+                            LoginFailed(msg);
+                            return;
+                        }
                         break;
                     }
 
