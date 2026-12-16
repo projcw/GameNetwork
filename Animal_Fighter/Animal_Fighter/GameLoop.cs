@@ -94,7 +94,7 @@ namespace Animal_Fighter
             Console.WriteLine($"[게임] 한 판 {RoundSeconds}초 · 쉬는 시간 {BREAK_SECONDS}초");
             Console.WriteLine();
 
-            StartRound(AnimalFighterServer.Instance.GetSessions());
+            Console.WriteLine("[대기] 플레이어 2명이 모이면 게임을 시작합니다.");
 
             while (true)
             {
@@ -122,23 +122,35 @@ namespace Animal_Fighter
 
         private void UpdateRound(List<ClientSession> sessions)
         {
+            var players = sessions.FindAll(s => s.IsLoggedIn);
+
             if (_inRound)
             {
-                var players = sessions.FindAll(s => s.UdpEndPoint != null);
                 var alive = players.FindAll(s => s.IsAlive);
 
-                if (players.Count >= 2 && alive.Count <= 1)
+                if (alive.Count <= 1)
                 {
                     EndRound(sessions);
                     return;
                 }
+
+                if (DateTime.Now >= _phaseEndsAt)
+                {
+                    EndRound(sessions);
+                }
+
+                return;
             }
 
             if (DateTime.Now < _phaseEndsAt) return;
 
-            if (_inRound) EndRound(sessions);
-            else StartRound(sessions);
+            if (players.Count >= 2)
+            {
+                StartRound(sessions);
+            }
         }
+
+
 
         private void StartRound(List<ClientSession> sessions)
         {
@@ -183,7 +195,7 @@ namespace Animal_Fighter
             _items.Clear();
             _bullets.Clear();
 
-            var players = sessions.FindAll(s => s.UdpEndPoint != null);
+            var players = sessions.FindAll(s => s.IsLoggedIn);
 
             players.Sort((a, b) =>
             {

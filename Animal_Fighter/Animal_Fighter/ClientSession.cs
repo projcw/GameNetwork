@@ -34,6 +34,7 @@ namespace Animal_Fighter
 
 
         public int DbPlayerId { get; set; }
+        public bool IsLoggedIn { get; private set; } = false;
 
         public int BestScore { get; set; }
 
@@ -167,6 +168,7 @@ namespace Animal_Fighter
                 BestScore = BestScore,
             });
 
+            IsLoggedIn = true;
             await AnimalFighterServer.Instance.Loop.SendRoundInfoAsync(this);
 
             AnimalFighterServer.Instance.Broadcast(new NoticePacket
