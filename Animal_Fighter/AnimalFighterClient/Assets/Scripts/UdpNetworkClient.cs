@@ -175,7 +175,7 @@ namespace BattleArena
                 if (!int.TryParse(f[3], out int y))  continue;
 
                 int hp = 100;
-                if (f.Length >= 5) int.TryParse(f[4], out hp);
+                if (f.Length >= 5 && int.TryParse(f[4], out int value)) hp = value;
 
                 players.Add(new RemotePlayer
                 {
@@ -183,6 +183,7 @@ namespace BattleArena
                     Nickname = f[1],
                     X = x,
                     Y = y,
+                    Hp = hp,
                 });
             }
 

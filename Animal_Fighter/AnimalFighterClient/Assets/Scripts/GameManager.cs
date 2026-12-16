@@ -93,7 +93,7 @@ namespace BattleArena
             {
                 SetStatus("● 서버 미연결 (서버를 켜주세요)", new Color(0.98f, 0.45f, 0.45f));
                 AddChat("서버에 접속하지 못했습니다.");
-                AddChat("BattleArenaServer 를 실행한 뒤 R 키를 눌러주세요.");
+                AddChat("Animal Fighter 서버를 실행한 뒤 R 키를 눌러주세요.");
             }
         }
 
@@ -177,7 +177,7 @@ namespace BattleArena
 
             GameObject bg = SpriteFactory.CreateSpriteObject(
                 "Background", SpriteFactory.Square,
-                new Color(0.07f, 0.09f, 0.18f),
+                new Color(0.12f, 0.22f, 0.14f),
                 Vector3.zero,
                 1f, -10, _boardRoot);
 
@@ -235,7 +235,7 @@ namespace BattleArena
                 TextAnchor.MiddleLeft);
 
             UIBuilder.CreateText(root, "HelpText",
-                "방향키 / WASD 이동   ·   P 예측 끄기/켜기   ·   R 재접속   ·   ESC 종료",
+                "WASD 이동  |  SPACE 공격  |  P 예측 전환  |  R 재접속  |  ESC 종료",
                 20, new Color(0.55f, 0.60f, 0.75f),
                 new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0),
                 new Vector2(0, 24), new Vector2(800, 34),
