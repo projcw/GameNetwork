@@ -29,6 +29,9 @@ namespace Animal_Fighter
         public bool IsAlive { get; set; } = true;
         public int Kills { get; set; } = 0;
 
+        public long NextFireTick { get; set; }
+
+
 
         public int DbPlayerId { get; set; }
 

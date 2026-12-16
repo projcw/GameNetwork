@@ -49,6 +49,10 @@ namespace Animal_Fighter
         private readonly Dictionary<int, Item> _items = new Dictionary<int, Item>();
         private int _nextItemId;
 
+        private readonly List<Bullet> _bullets = new List<Bullet>();
+        private int _nextBulletId;
+        private const int FIRE_TICKS = 15;
+
         private readonly Dictionary<int, Queue<InputCommand>> _pending
             = new Dictionary<int, Queue<InputCommand>>();
 
@@ -131,8 +135,10 @@ namespace Animal_Fighter
             _phaseEndsAt = _roundStartedAt.AddSeconds(RoundSeconds);
 
             _items.Clear();
+            _bullets.Clear();
             _events = new List<RoundEvent>();
             _leader = "";
+
             foreach (var s in sessions)
             {
                 s.Score = 0;
@@ -143,6 +149,7 @@ namespace Animal_Fighter
                 s.Hp = 100;
                 s.IsAlive = true;
                 s.Kills = 0;
+                s.NextFireTick = 0;
             }
 
             Console.WriteLine($"[판] {_roundNo}판 시작 ({RoundSeconds}초)");
@@ -161,6 +168,7 @@ namespace Animal_Fighter
             _inRound = false;
             _phaseEndsAt = DateTime.Now.AddSeconds(BREAK_SECONDS);
             _items.Clear();
+            _bullets.Clear();
 
             var players = sessions.FindAll(s => s.UdpEndPoint != null);
             players.Sort((a, b) => b.Score != a.Score ? b.Score.CompareTo(a.Score)
@@ -295,6 +303,14 @@ namespace Animal_Fighter
                     continue;
                 }
 
+                if (cmd.IsFire)
+                {
+                    if (_inRound && s.IsAlive)
+                        FireBullet(s, cmd);
+
+                    continue;
+                }
+
                 if (!_pending.TryGetValue(cmd.PlayerId, out Queue<InputCommand>? q))
                 {
                     q = new Queue<InputCommand>();
@@ -309,6 +325,27 @@ namespace Animal_Fighter
 
                 q.Enqueue(cmd);           // 방금 온 것은 넣는다
             }
+        }
+
+        private void FireBullet(ClientSession s, InputCommand cmd)
+        {
+            if (_tick < s.NextFireTick) return;
+
+            if (cmd.Dx == 0 && cmd.Dy == 0) return;
+
+            s.NextFireTick = _tick + FIRE_TICKS;
+
+            _bullets.Add(new Bullet
+            {
+                Id = ++_nextBulletId,
+                OwnerId = s.PlayerId,
+                X = s.X,
+                Y = s.Y,
+                Dx = cmd.Dx,
+                Dy = cmd.Dy
+            });
+
+            Console.WriteLine($"[공격] {s.Nickname} 총알 발사");
         }
 
         private void StepPlayers(List<ClientSession> sessions)

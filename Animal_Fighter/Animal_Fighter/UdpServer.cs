@@ -14,6 +14,7 @@ namespace Animal_Fighter
         public int Seq;
         public int Dx;
         public int Dy;
+        public bool IsFire;
         public EndPoint From;      // 실제로 패킷이 날아온 주소
     }
 
@@ -79,7 +80,7 @@ namespace Animal_Fighter
         {
             string[] parts = msg.Split('|');
             if (parts.Length < 5) return;
-            if (parts[0] != UdpPacket.MOVE) return;
+            if (parts[0] != UdpPacket.MOVE && parts[0] != "FIRE") return;
 
             if (!int.TryParse(parts[1], out int playerId)) return;
             if (!int.TryParse(parts[2], out int seq)) return;
@@ -93,6 +94,7 @@ namespace Animal_Fighter
                 Dx = dx,
                 Dy = dy,
                 From = from,
+                IsFire = parts[0] == "FIRE",
             });
         }
 
