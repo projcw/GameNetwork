@@ -8,7 +8,7 @@ namespace  Animal_Fighter
 {
     public static class RankingCache
     {
-        public const string KEY = "ba:rank:best";
+        public const string KEY = "af:rank:best";
 
         public class Entry
         {

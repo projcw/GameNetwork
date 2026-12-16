@@ -7,7 +7,7 @@ namespace  Animal_Fighter
 {
     public static class MongoStore
     {
-        public const string DB_NAME   = "battlearena";
+        public const string DB_NAME = "animalfighter";
         public const string LOGS_NAME = "match_logs";
 
         private static IMongoDatabase? _db;

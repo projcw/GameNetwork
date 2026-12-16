@@ -332,13 +332,12 @@ namespace Animal_Fighter
             Console.OutputEncoding = System.Text.Encoding.UTF8;
 
             Console.ForegroundColor = ConsoleColor.Cyan;
-            Console.WriteLine("╔════════════════════════════════════╗");
-            Console.WriteLine("║      배틀아레나 게임 서버            ║");
-            Console.WriteLine("║      동양게임즈 서버개발팀           ║");
-            Console.WriteLine("╠════════════════════════════════════╣");
-            Console.WriteLine("║  TICKET-061  판 기록이 남는다       ║");
-            Console.WriteLine("║  TCP 7777 (로그인) + UDP 7778 (조작) ║");
-            Console.WriteLine("╚════════════════════════════════════╝");
+            Console.WriteLine("========================================");
+            Console.WriteLine("       Animal Fighter Game Server");
+            Console.WriteLine("========================================");
+            Console.WriteLine("TCP 7777 / UDP 7778");
+            Console.WriteLine("MySQL / Redis / MongoDB");
+            Console.WriteLine("========================================");
             Console.ResetColor();
 
             if (GameLoop.DefenseOff)
