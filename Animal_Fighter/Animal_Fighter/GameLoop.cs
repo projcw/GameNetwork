@@ -1,0 +1,472 @@
+﻿using Animal_Fighter;
+using System;
+using System.Collections.Generic;
+using System.Text;
+using System.Threading.Tasks;
+
+namespace Animal_Fighter
+{
+    public class Item
+    {
+        public int Id;
+        public int X;
+        public int Y;
+
+        public int Type;
+
+        public int Points => Type == 1 ? 5 : 1;
+    }
+
+    public class GameLoop
+    {
+        public const int MAP_W = 20;
+        public const int MAP_H = 12;
+
+        private const int TICK_MS = 33;
+
+        private const int SPAWN_TICKS = 60;
+
+        private const int MAX_ITEMS = 8;
+
+        private const int PICK_RANGE = 1;
+
+        private const int GEM_PERCENT = 20;
+
+
+        public static int RoundSeconds = 60;
+
+        public const int BREAK_SECONDS = 5;
+
+        private const int MAX_PENDING = 5;
+
+        private const int STEP_TICKS = 4;
+
+        public static bool DefenseOff = false;
+
+        private readonly UdpServer _udp;
+        private readonly Random _rng = new Random();
+
+        private readonly Dictionary<int, Item> _items = new Dictionary<int, Item>();
+        private int _nextItemId;
+
+        private readonly Dictionary<int, Queue<InputCommand>> _pending
+            = new Dictionary<int, Queue<InputCommand>>();
+
+        private bool _inRound;
+        private int _roundNo;
+        private DateTime _roundStartedAt;
+
+        private List<RoundEvent> _events = new List<RoundEvent>();
+        private string _leader = "";
+        private DateTime _phaseEndsAt;        // 판 끝 시각 또는 쉬는 시간 끝 시각
+
+        public int RoundNo => _roundNo;
+        public bool InRound => _inRound;
+
+        private readonly SaveQueue _saveQueue;
+
+        private long _tick;
+        private long _inputCount;
+        private long _rejectCount;
+        private long _dropCount;
+
+        public long Tick => _tick;
+        public long InputCount => _inputCount;
+        public long RejectCount => _rejectCount;
+        public long DropCount => _dropCount;
+        public int ItemCount => _items.Count;
+
+        public GameLoop(UdpServer udp, SaveQueue saveQueue)
+        {
+            _udp = udp;
+            _saveQueue = saveQueue;
+        }
+
+        public async Task RunAsync()
+        {
+            Console.WriteLine($"[게임] 틱 루프 시작 ({1000 / TICK_MS}fps · 맵 {MAP_W}x{MAP_H})");
+            Console.WriteLine($"[게임] 입력 버퍼 {MAX_PENDING}개 · " +
+                              $"걸음 쿨타임 {STEP_TICKS}틱({STEP_TICKS * TICK_MS}ms)");
+            Console.WriteLine($"[게임] 한 판 {RoundSeconds}초 · 쉬는 시간 {BREAK_SECONDS}초");
+            Console.WriteLine();
+
+            StartRound(AnimalFighterServer.Instance.GetSessions());
+
+            while (true)
+            {
+                await Task.Delay(TICK_MS);
+                _tick++;
+
+                var sessions = AnimalFighterServer.Instance.GetSessions();
+
+                UpdateRound(sessions);
+
+                IntakeInputs();
+
+                StepPlayers(sessions);
+
+                if (_inRound)
+                {
+                    if (_tick % SPAWN_TICKS == 0) SpawnItem();
+                    await CheckPickupsAsync(sessions);
+                }
+
+                await BroadcastAsync(sessions);
+            }
+        }
+
+        private void UpdateRound(List<ClientSession> sessions)
+        {
+            if (DateTime.Now < _phaseEndsAt) return;
+
+            if (_inRound) EndRound(sessions);
+            else StartRound(sessions);
+        }
+
+        private void StartRound(List<ClientSession> sessions)
+        {
+            _roundNo++;
+            _inRound = true;
+            _roundStartedAt = DateTime.Now;
+            _phaseEndsAt = _roundStartedAt.AddSeconds(RoundSeconds);
+
+            _items.Clear();
+            _events = new List<RoundEvent>();
+            _leader = "";
+            foreach (var s in sessions)
+            {
+                s.Score = 0;
+                s.Coins = 0;
+                s.Gems = 0;
+
+
+                s.Hp = 100;
+                s.IsAlive = true;
+                s.Kills = 0;
+            }
+
+            Console.WriteLine($"[판] {_roundNo}판 시작 ({RoundSeconds}초)");
+
+            AnimalFighterServer.Instance.Broadcast(new RoundStartPacket
+            {
+                RoundNo = _roundNo,
+                Seconds = RoundSeconds,
+            });
+
+            _ = BroadcastScoreAsync(sessions);
+        }
+
+        private void EndRound(List<ClientSession> sessions)
+        {
+            _inRound = false;
+            _phaseEndsAt = DateTime.Now.AddSeconds(BREAK_SECONDS);
+            _items.Clear();
+
+            var players = sessions.FindAll(s => s.UdpEndPoint != null);
+            players.Sort((a, b) => b.Score != a.Score ? b.Score.CompareTo(a.Score)
+                                                      : a.PlayerId.CompareTo(b.PlayerId));
+
+            var board = new StringBuilder();
+            for (int i = 0; i < players.Count; i++)
+            {
+                if (board.Length > 0) board.Append('|');
+                board.Append($"{i + 1},{players[i].Nickname},{players[i].Score}");
+            }
+
+            Console.WriteLine($"[판] {_roundNo}판 끝 — {players.Count}명 · " +
+                              (players.Count > 0 ? $"1위 {players[0].Nickname} {players[0].Score}점" : "참가자 없음"));
+
+            AnimalFighterServer.Instance.Broadcast(new RoundEndPacket
+            {
+                RoundNo = _roundNo,
+                Board = board.ToString(),
+                NextInSec = BREAK_SECONDS,
+            });
+
+            var record = new MatchRecord
+            {
+                RoundNo = _roundNo,
+                StartedAt = _roundStartedAt,
+                EndedAt = DateTime.Now,
+                Events = _events,          // [10주차] 판 로그
+            };
+
+            var seen = new HashSet<int>();
+            for (int i = 0; i < players.Count; i++)
+            {
+                ClientSession s = players[i];
+                if (s.DbPlayerId == 0) continue;           // 손님은 저장하지 않음
+                if (!seen.Add(s.DbPlayerId)) continue;     // 같은 계정이 두 번이면 한 번만
+
+                record.Entries.Add(new MatchEntry
+                {
+                    PlayerId = s.DbPlayerId,
+                    Nickname = s.Nickname,
+                    Score = s.Score,
+                    Ranking = i + 1,
+                    Coins = s.Coins,
+                    Gems = s.Gems,
+                });
+            }
+
+            if (record.Entries.Count > 0)
+            {
+                if (SlowDbDemo)
+                {
+                    BlockingSaveForDemo(record);
+                }
+                else
+                {
+                    _saveQueue.Enqueue(record);            // ✓ 넣고 바로 다음 틱으로
+                    Console.WriteLine($"[판] {_roundNo}판 결과를 저장 큐에 넣었습니다 ({record.Entries.Count}명)");
+                }
+            }
+        }
+
+        public static bool SlowDbDemo = false;
+
+        private void BlockingSaveForDemo(MatchRecord record)
+        {
+            Console.ForegroundColor = ConsoleColor.Red;
+            Console.WriteLine("[판] ✗ 틱 안에서 저장을 기다립니다 (--slowdb) — 게임이 멈춥니다");
+            Console.ResetColor();
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            System.Threading.Thread.Sleep(2000);              // 느린 DB 흉내
+            try { MatchRepository.SaveAsync(record).GetAwaiter().GetResult(); }
+            catch (Exception ex) { Console.WriteLine($"[판] 저장 실패 : {ex.Message}"); }
+
+            Console.ForegroundColor = ConsoleColor.Red;
+            Console.WriteLine($"[판] ✗ 저장이 끝났습니다 — {sw.ElapsedMilliseconds}ms 동안 틱이 멈춰 있었습니다");
+            Console.ResetColor();
+        }
+
+        public async Task SendRoundInfoAsync(ClientSession s)
+        {
+            if (!_inRound) return;
+
+            int remain = (int)Math.Ceiling((_phaseEndsAt - DateTime.Now).TotalSeconds);
+            if (remain < 1) return;
+
+            await s.SendAsync(new RoundStartPacket
+            {
+                RoundNo = _roundNo,
+                Seconds = remain,
+            });
+        }
+
+        public int RemainSeconds =>
+            Math.Max(0, (int)Math.Ceiling((_phaseEndsAt - DateTime.Now).TotalSeconds));
+
+        private void IntakeInputs()
+        {
+            while (_udp.Inputs.TryDequeue(out InputCommand cmd))
+            {
+                _inputCount++;
+
+                ClientSession? s = AnimalFighterServer.Instance.FindSession(cmd.PlayerId);
+                if (s == null)
+                {
+                    _rejectCount++;
+                    continue;
+                }
+
+                if (s.UdpEndPoint == null)
+                {
+                    s.UdpEndPoint = cmd.From;
+                    Console.WriteLine($"[UDP] {s.Nickname} 주소 등록 : {cmd.From}");
+                }
+                else if (!Equals(s.UdpEndPoint, cmd.From))
+                {
+                    _rejectCount++;
+                    continue;
+                }
+
+                if (cmd.Seq <= s.LastSeq)
+                {
+                    _rejectCount++;
+                    continue;
+                }
+                s.LastSeq = cmd.Seq;
+
+                if (Math.Abs(cmd.Dx) > 1 || Math.Abs(cmd.Dy) > 1)
+                {
+                    _rejectCount++;
+                    continue;
+                }
+
+                if (!_pending.TryGetValue(cmd.PlayerId, out Queue<InputCommand>? q))
+                {
+                    q = new Queue<InputCommand>();
+                    _pending[cmd.PlayerId] = q;
+                }
+
+                if (!DefenseOff && q.Count >= MAX_PENDING)
+                {
+                    q.Dequeue();          // 가장 오래된 것을 버리고
+                    _dropCount++;
+                }
+
+                q.Enqueue(cmd);           // 방금 온 것은 넣는다
+            }
+        }
+
+        private void StepPlayers(List<ClientSession> sessions)
+        {
+            foreach (var s in sessions)
+            {
+                if (!DefenseOff && _tick < s.NextStepTick) continue;
+
+                if (!_pending.TryGetValue(s.PlayerId, out Queue<InputCommand>? q)) continue;
+                if (q.Count == 0) continue;
+
+                InputCommand cmd = q.Dequeue();
+
+                s.NextStepTick = _tick + STEP_TICKS;
+
+                s.X = Math.Clamp(s.X + cmd.Dx, 0, MAP_W - 1);
+                s.Y = Math.Clamp(s.Y + cmd.Dy, 0, MAP_H - 1);
+
+                s.AckSeq = cmd.Seq;
+            }
+
+            if (_pending.Count > sessions.Count)
+            {
+                var live = new HashSet<int>();
+                foreach (var s in sessions) live.Add(s.PlayerId);
+
+                var gone = new List<int>();
+                foreach (int id in _pending.Keys)
+                    if (!live.Contains(id)) gone.Add(id);
+
+                foreach (int id in gone) _pending.Remove(id);
+            }
+        }
+
+        private void SpawnItem()
+        {
+            if (_items.Count >= MAX_ITEMS) return;
+
+            int id = ++_nextItemId;
+
+            _items[id] = new Item
+            {
+                Id = id,
+                X = _rng.Next(0, MAP_W),
+                Y = _rng.Next(0, MAP_H),
+                Type = _rng.Next(100) < GEM_PERCENT ? 1 : 0,
+            };
+        }
+
+        private async Task CheckPickupsAsync(List<ClientSession> sessions)
+        {
+            if (_items.Count == 0) return;
+
+            var taken = new List<(ClientSession who, Item what)>();
+
+            foreach (var s in sessions)
+            {
+                if (s.UdpEndPoint == null) continue;   // 아직 게임에 안 들어온 사람
+
+                foreach (var item in _items.Values)
+                {
+                    if (Math.Abs(item.X - s.X) > PICK_RANGE) continue;
+                    if (Math.Abs(item.Y - s.Y) > PICK_RANGE) continue;
+
+                    taken.Add((s, item));
+                    break;      // 한 틱에 하나만
+                }
+            }
+
+            foreach (var (who, what) in taken)
+            {
+                if (!_items.Remove(what.Id)) continue;   // 이미 누가 가져감
+
+                who.Score += what.Points;
+                if (what.Type == 1) who.Gems++;
+                else who.Coins++;
+
+                double t = Math.Round((DateTime.Now - _roundStartedAt).TotalSeconds, 1);
+                _events.Add(new RoundEvent
+                {
+                    T = t,
+                    Type = "pickup",
+                    Who = who.Nickname,
+                    Item = what.Type == 1 ? "gem" : "coin",
+                    Points = what.Points,
+                    X = what.X,
+                    Y = what.Y,
+                });
+
+                ClientSession? top = null;
+                foreach (var s in sessions)
+                    if (top == null || s.Score > top.Score) top = s;
+                if (top != null && top.Score > 0 && top.Nickname != _leader)
+                {
+                    _leader = top.Nickname;
+                    _events.Add(new RoundEvent { T = t, Type = "lead", Who = top.Nickname, Score = top.Score });
+                }
+
+                AnimalFighterServer.Instance.Broadcast(new TakenPacket
+                {
+                    ItemId = what.Id,
+                    PlayerId = who.PlayerId,
+                    Nickname = who.Nickname,
+                    ItemType = what.Type,
+                    Points = what.Points,
+                });
+            }
+
+            if (taken.Count > 0)
+                await BroadcastScoreAsync(sessions);
+        }
+
+        private Task BroadcastScoreAsync(List<ClientSession> sessions)
+        {
+            var sb = new StringBuilder();
+
+            foreach (var s in sessions)
+            {
+                if (sb.Length > 0) sb.Append('|');
+                sb.Append($"{s.PlayerId},{s.Nickname},{s.Score}");
+            }
+
+            AnimalFighterServer.Instance.Broadcast(new ScorePacket { Board = sb.ToString() });
+            return Task.CompletedTask;
+        }
+
+        private async Task BroadcastAsync(List<ClientSession> sessions)
+        {
+            if (sessions.Count == 0) return;
+
+            var body = new StringBuilder();
+            bool any = false;
+
+            foreach (var s in sessions)
+            {
+                if (s.UdpEndPoint == null) continue;
+                body.Append($"|{s.PlayerId},{s.Nickname},{s.X},{s.Y}");
+                any = true;
+            }
+
+            if (!any) return;
+
+            var items = new StringBuilder(UdpPacket.ITEMS);
+            foreach (var it in _items.Values)
+                items.Append($"|{it.Id},{it.X},{it.Y},{it.Type}");
+
+            string bodyMsg = body.ToString();
+            string itemsMsg = items.ToString();
+
+            foreach (var s in sessions)
+            {
+                if (s.UdpEndPoint == null) continue;
+
+                string stateMsg = $"{UdpPacket.STATE}|{s.AckSeq}{bodyMsg}";
+
+                await _udp.SendToAsync(s.UdpEndPoint, stateMsg);
+                await _udp.SendToAsync(s.UdpEndPoint, itemsMsg);
+            }
+        }
+    }
+}
